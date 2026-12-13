@@ -29,8 +29,24 @@ export interface CaptureProgress {
 interface CaptureRun {
   tabId: number;
   options: CaptureOptions;
+  elementRect?: CaptureRect;
   signal: AbortSignal;
   onProgress: (progress: CaptureProgress) => void;
+}
+
+let lastCaptureAt = 0;
+
+async function captureVisiblePng(windowId: number, signal: AbortSignal): Promise<string> {
+  try {
+    lastCaptureAt = performance.now();
+    return await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!message.includes("MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND")) throw error;
+    await abortableDelay(CAPTURE_INTERVAL_MS, signal);
+    lastCaptureAt = performance.now();
+    return chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+  }
 }
 
 async function assertForeground(
@@ -112,7 +128,6 @@ async function captureLocked(run: CaptureRun): Promise<CaptureResult> {
   let connection: CaptureConnection | null = null;
   let stopWatching = () => {};
   let canvas: OffscreenCanvas | null = null;
-  let lastCapture = 0;
   try {
     throwIfAborted(signal);
     const tab = await chrome.tabs.get(run.tabId);
@@ -155,6 +170,15 @@ async function captureLocked(run: CaptureRun): Promise<CaptureResult> {
       assertCaptureState(original, selection.state);
       region = clipCaptureRegion(
         selection.region,
+        original.viewportWidth,
+        original.viewportHeight,
+      );
+    } else if (run.options.mode === "element") {
+      if (!run.elementRect || !isCaptureRect(run.elementRect)) {
+        throw new Error("Lock a visible element in Layout before capturing it.");
+      }
+      region = clipCaptureRegion(
+        run.elementRect,
         original.viewportWidth,
         original.viewportHeight,
       );
@@ -204,12 +228,15 @@ async function captureLocked(run: CaptureRun): Promise<CaptureResult> {
           );
         }
       }
-      await abortableDelay(
-        lastCapture
-          ? Math.max(180, CAPTURE_INTERVAL_MS - (performance.now() - lastCapture))
-          : CAPTURE_INTERVAL_MS,
-        signal,
-      );
+      // Respect Chrome's 2/sec captureVisibleTab quota without artificially delaying
+      // the first frame of an idle capture.
+      const elapsed = lastCaptureAt
+        ? performance.now() - lastCaptureAt
+        : Number.POSITIVE_INFINITY;
+      const quotaWait = Math.max(0, CAPTURE_INTERVAL_MS - elapsed);
+      const waitMs = completed > 0 ? Math.max(180, quotaWait) : quotaWait;
+      if (waitMs > 0) await abortableDelay(waitMs, signal);
+
       await assertForeground(run.tabId, windowId, zoom);
       const before = await connection.state(signal);
       assertCaptureState(initial, before);
@@ -222,8 +249,7 @@ async function captureLocked(run: CaptureRun): Promise<CaptureResult> {
         throw new Error("The page moved during capture. Keep it still and retry.");
       }
       throwIfAborted(signal);
-      lastCapture = performance.now();
-      const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+      const dataUrl = await captureVisiblePng(windowId, signal);
       await assertForeground(run.tabId, windowId, zoom);
       const after = await connection.state(signal);
       assertCaptureState(initial, after);
@@ -289,7 +315,7 @@ async function captureLocked(run: CaptureRun): Promise<CaptureResult> {
     await connection.request({ action: "finish" }, signal);
     if (!canvas) throw new Error("Chrome did not return a screenshot.");
     run.onProgress({
-      message: "Preparing your PNG…",
+      message: "Preparing PNG…",
       completed: tiles.length,
       total: tiles.length,
     });
@@ -301,6 +327,7 @@ async function captureLocked(run: CaptureRun): Promise<CaptureResult> {
       height: canvas.height,
       mode: run.options.mode,
       tiles: tiles.length,
+      devicePixelRatio: initial.devicePixelRatio,
       ...(fullPage && extentChanged
         ? {
             notice:
@@ -319,9 +346,6 @@ async function captureLocked(run: CaptureRun): Promise<CaptureResult> {
       canvas.height = 1;
     }
     run.signal.removeEventListener("abort", relayAbort);
-    const remaining = CAPTURE_INTERVAL_MS - (performance.now() - lastCapture);
-    if (lastCapture && remaining > 0)
-      await new Promise<void>((resolve) => setTimeout(resolve, remaining));
   }
 }
 

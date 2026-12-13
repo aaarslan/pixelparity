@@ -1,15 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.5.4/schema.json",
   "files": {
-    "includes": [
-      "**",
-      "!dist",
-      "!builds",
-      "!.store-preview",
-      "!coverage",
-      "!store/assets",
-      "!store/demo"
-    ]
+    "includes": ["**", "!dist", "!builds", "!coverage", "!store/assets"]
   },
   "formatter": {
     "enabled": true,

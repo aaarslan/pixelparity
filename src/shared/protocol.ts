@@ -7,7 +7,13 @@ export const MESSAGE_TYPES = {
   liveStop: "PIXELPARITY/LIVE_STOP",
   metricsUpdate: "PIXELPARITY/METRICS_UPDATE",
   bridgeError: "PIXELPARITY/BRIDGE_ERROR",
+  accessGranted: "PIXELPARITY/ACCESS_GRANTED",
 } as const;
+
+export interface AccessGrantedMessage {
+  type: typeof MESSAGE_TYPES.accessGranted;
+  tabId: number;
+}
 
 export interface SnapshotRequest {
   type: typeof MESSAGE_TYPES.snapshotRequest;
@@ -148,5 +154,15 @@ export function isLiveBridgeMessage(value: unknown): value is LiveBridgeMessage 
   return (
     (value.type === MESSAGE_TYPES.metricsUpdate && isPageMetrics(value.metrics)) ||
     isBridgeError(value)
+  );
+}
+
+export function isAccessGrantedMessage(value: unknown): value is AccessGrantedMessage {
+  return (
+    isRecord(value) &&
+    value.type === MESSAGE_TYPES.accessGranted &&
+    typeof value.tabId === "number" &&
+    Number.isInteger(value.tabId) &&
+    value.tabId >= 0
   );
 }

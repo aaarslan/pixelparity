@@ -1,3 +1,5 @@
+import type { ContrastGrade } from "./contrast";
+
 export const OVERLAY_PORT_NAME = "PIXELPARITY/OVERLAY_V3";
 
 export type GridType = "columns" | "square" | "baseline";
@@ -14,6 +16,7 @@ export interface OverlaySettings {
   opacity: number;
   rulers: boolean;
   inspect: boolean;
+  highlightOverflow: boolean;
 }
 
 export const DEFAULT_OVERLAY_SETTINGS: Readonly<OverlaySettings> = {
@@ -24,10 +27,11 @@ export const DEFAULT_OVERLAY_SETTINGS: Readonly<OverlaySettings> = {
   margin: 24,
   maxWidth: 1200,
   spacing: 8,
-  color: "#6366f1",
+  color: "#3b82f6",
   opacity: 0.18,
   rulers: false,
   inspect: false,
+  highlightOverflow: false,
 };
 
 export interface ColumnGeometry {
@@ -39,6 +43,22 @@ export interface ColumnGeometry {
 }
 
 export type BoxEdges = [number, number, number, number];
+
+export interface RectBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DistanceGuide {
+  orientation: "horizontal" | "vertical";
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  value: number;
+}
 
 export interface ElementMeasurement {
   tag: string;
@@ -53,6 +73,14 @@ export interface ElementMeasurement {
   columnGap: string;
   fontSize: number;
   lineHeight: number | null;
+  fontFamily: string;
+  fontWeight: string;
+  letterSpacing: string;
+  borderRadius: string;
+  textColor: string;
+  backgroundColor: string;
+  contrastRatio: number;
+  contrastGrade: ContrastGrade;
   display: string;
   position: string;
   boxSizing: "border-box" | "content-box";
@@ -66,7 +94,8 @@ export type OverlayCommand =
 
 export type OverlayEvent =
   | { type: "PIXELPARITY/OVERLAY_STATE"; settings: OverlaySettings }
-  | { type: "PIXELPARITY/OVERLAY_MEASUREMENT"; measurement: ElementMeasurement | null };
+  | { type: "PIXELPARITY/OVERLAY_MEASUREMENT"; measurement: ElementMeasurement | null }
+  | { type: "PIXELPARITY/OVERLAY_OVERFLOW"; count: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -76,6 +105,10 @@ function inRange(value: unknown, min: number, max: number): value is number {
   return (
     typeof value === "number" && Number.isFinite(value) && value >= min && value <= max
   );
+}
+
+function isHexColor(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 }
 
 export function isOverlaySettings(value: unknown): value is OverlaySettings {
@@ -92,10 +125,10 @@ export function isOverlaySettings(value: unknown): value is OverlaySettings {
     inRange(value.maxWidth, 0, 3840) &&
     inRange(value.spacing, 2, 128) &&
     inRange(value.opacity, 0.05, 0.6) &&
-    typeof value.color === "string" &&
-    /^#[0-9a-f]{6}$/i.test(value.color) &&
+    isHexColor(value.color) &&
     typeof value.rulers === "boolean" &&
-    typeof value.inspect === "boolean"
+    typeof value.inspect === "boolean" &&
+    (value.highlightOverflow === undefined || typeof value.highlightOverflow === "boolean")
   );
 }
 
@@ -112,6 +145,7 @@ export function copyOverlaySettings(value: OverlaySettings): OverlaySettings {
     opacity: value.opacity,
     rulers: value.rulers,
     inspect: value.inspect,
+    highlightOverflow: Boolean(value.highlightOverflow),
   };
 }
 
@@ -152,6 +186,143 @@ export function gridOffset(scroll: number, spacing: number): number {
   return -(((scroll % spacing) + spacing) % spacing);
 }
 
+export function measureRectDistance(source: RectBox, target: RectBox): DistanceGuide[] {
+  const guides: DistanceGuide[] = [];
+  const aRight = source.x + source.width;
+  const aBottom = source.y + source.height;
+  const bRight = target.x + target.width;
+  const bBottom = target.y + target.height;
+
+  const overlapYStart = Math.max(source.y, target.y);
+  const overlapYEnd = Math.min(aBottom, bBottom);
+  const midY =
+    overlapYEnd > overlapYStart
+      ? (overlapYStart + overlapYEnd) / 2
+      : source.y + source.height / 2;
+
+  const overlapXStart = Math.max(source.x, target.x);
+  const overlapXEnd = Math.min(aRight, bRight);
+  const midX =
+    overlapXEnd > overlapXStart
+      ? (overlapXStart + overlapXEnd) / 2
+      : source.x + source.width / 2;
+
+  // Disjoint horizontal gap
+  if (bRight < source.x) {
+    const gap = source.x - bRight;
+    if (gap >= 0.5) {
+      guides.push({
+        orientation: "horizontal",
+        x1: bRight,
+        y1: midY,
+        x2: source.x,
+        y2: midY,
+        value: gap,
+      });
+    }
+  } else if (aRight < target.x) {
+    const gap = target.x - aRight;
+    if (gap >= 0.5) {
+      guides.push({
+        orientation: "horizontal",
+        x1: aRight,
+        y1: midY,
+        x2: target.x,
+        y2: midY,
+        value: gap,
+      });
+    }
+  }
+
+  // Disjoint vertical gap
+  if (bBottom < source.y) {
+    const gap = source.y - bBottom;
+    if (gap >= 0.5) {
+      guides.push({
+        orientation: "vertical",
+        x1: midX,
+        y1: bBottom,
+        x2: midX,
+        y2: source.y,
+        value: gap,
+      });
+    }
+  } else if (aBottom < target.y) {
+    const gap = target.y - aBottom;
+    if (gap >= 0.5) {
+      guides.push({
+        orientation: "vertical",
+        x1: midX,
+        y1: aBottom,
+        x2: midX,
+        y2: target.y,
+        value: gap,
+      });
+    }
+  }
+
+  // Nested or overlapping boxes: show edge-to-edge inset distances when disjoint guides are absent
+  if (guides.length === 0) {
+    const inner =
+      source.width * source.height <= target.width * target.height ? source : target;
+    const outer = inner === source ? target : source;
+    const iRight = inner.x + inner.width;
+    const iBottom = inner.y + inner.height;
+    const oRight = outer.x + outer.width;
+    const oBottom = outer.y + outer.height;
+    const centerX = inner.x + inner.width / 2;
+    const centerY = inner.y + inner.height / 2;
+
+    const top = Math.abs(inner.y - outer.y);
+    const right = Math.abs(oRight - iRight);
+    const bottom = Math.abs(oBottom - iBottom);
+    const left = Math.abs(inner.x - outer.x);
+
+    if (top >= 0.5) {
+      guides.push({
+        orientation: "vertical",
+        x1: centerX,
+        y1: Math.min(outer.y, inner.y),
+        x2: centerX,
+        y2: Math.max(outer.y, inner.y),
+        value: top,
+      });
+    }
+    if (bottom >= 0.5) {
+      guides.push({
+        orientation: "vertical",
+        x1: centerX,
+        y1: Math.min(iBottom, oBottom),
+        x2: centerX,
+        y2: Math.max(iBottom, oBottom),
+        value: bottom,
+      });
+    }
+    if (left >= 0.5) {
+      guides.push({
+        orientation: "horizontal",
+        x1: Math.min(outer.x, inner.x),
+        y1: centerY,
+        x2: Math.max(outer.x, inner.x),
+        y2: centerY,
+        value: left,
+      });
+    }
+    if (right >= 0.5) {
+      guides.push({
+        orientation: "horizontal",
+        x1: Math.min(iRight, oRight),
+        y1: centerY,
+        x2: Math.max(iRight, oRight),
+        y2: centerY,
+        value: right,
+      });
+    }
+  }
+
+  return guides;
+}
+
 export function isOverlayCommand(value: unknown): value is OverlayCommand {
   if (!isRecord(value)) return false;
   return (
@@ -179,6 +350,15 @@ function isComputedGap(value: unknown): value is string {
   );
 }
 
+function isSafeCssText(value: unknown, maxLength: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    /^[0-9a-zA-Z .,_/%+-]+$/.test(value)
+  );
+}
+
 export function isElementMeasurement(value: unknown): value is ElementMeasurement {
   if (!isRecord(value)) return false;
   return (
@@ -195,6 +375,17 @@ export function isElementMeasurement(value: unknown): value is ElementMeasuremen
     isComputedGap(value.columnGap) &&
     inRange(value.fontSize, 0, 10_000_000) &&
     (value.lineHeight === null || inRange(value.lineHeight, 0, 10_000_000)) &&
+    isSafeCssText(value.fontFamily, 64) &&
+    isSafeCssText(value.fontWeight, 16) &&
+    isSafeCssText(value.letterSpacing, 24) &&
+    isSafeCssText(value.borderRadius, 48) &&
+    isHexColor(value.textColor) &&
+    isHexColor(value.backgroundColor) &&
+    inRange(value.contrastRatio, 1, 21) &&
+    (value.contrastGrade === "AAA" ||
+      value.contrastGrade === "AA" ||
+      value.contrastGrade === "AA Large" ||
+      value.contrastGrade === "Fail") &&
     typeof value.display === "string" &&
     /^[a-z-]{1,24}(?: [a-z-]{1,24})?$/.test(value.display) &&
     typeof value.position === "string" &&
@@ -209,7 +400,11 @@ export function isOverlayEvent(value: unknown): value is OverlayEvent {
   return (
     (value.type === "PIXELPARITY/OVERLAY_STATE" && isOverlaySettings(value.settings)) ||
     (value.type === "PIXELPARITY/OVERLAY_MEASUREMENT" &&
-      (value.measurement === null || isElementMeasurement(value.measurement)))
+      (value.measurement === null || isElementMeasurement(value.measurement))) ||
+    (value.type === "PIXELPARITY/OVERLAY_OVERFLOW" &&
+      typeof value.count === "number" &&
+      Number.isInteger(value.count) &&
+      value.count >= 0)
   );
 }
 
@@ -228,6 +423,8 @@ export function serializeElementMeasurement(value: ElementMeasurement): string {
     `Padding (top right bottom left): ${edges(value.padding)} px`,
     `Border (top right bottom left): ${edges(value.border)} px`,
     `Gap (row / column): ${value.rowGap} / ${value.columnGap}`,
-    `Font size: ${formatMeasurement(value.fontSize)} px; line height: ${value.lineHeight === null ? "normal" : `${formatMeasurement(value.lineHeight)} px`}`,
+    `Border radius: ${value.borderRadius}`,
+    `Typography: ${value.fontFamily} ${value.fontWeight}, ${formatMeasurement(value.fontSize)} px / ${value.lineHeight === null ? "normal" : `${formatMeasurement(value.lineHeight)} px`}, letter-spacing ${value.letterSpacing}`,
+    `Colors: text ${value.textColor} on ${value.backgroundColor} (${value.contrastRatio.toFixed(2)}:1 · WCAG ${value.contrastGrade})`,
   ].join("\n");
 }

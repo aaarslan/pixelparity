@@ -4,6 +4,7 @@ export const PREFERENCES_SCHEMA_VERSION = 2 as const;
 export type ThemePreference = "system" | "light" | "dark";
 export type DensityPreference = "comfortable" | "compact";
 export type ExportFormat = "json" | "css" | "markdown" | "tsv";
+export type ToolbarActionPreference = "popup" | "sidepanel";
 
 export interface BreakpointPoint {
   id: string;
@@ -24,6 +25,7 @@ export interface PreferencesV2 {
   activeProfileId: string;
   customProfiles: BreakpointProfile[];
   defaultExportFormat: ExportFormat;
+  toolbarAction: ToolbarActionPreference;
 }
 
 export type ColorScheme = "light" | "dark";

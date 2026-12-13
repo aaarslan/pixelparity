@@ -56,4 +56,5 @@ export const DEFAULT_PREFERENCES: PreferencesV2 = {
   activeProfileId: CLASSIC_PROFILE.id,
   customProfiles: [],
   defaultExportFormat: "json",
+  toolbarAction: "popup",
 };

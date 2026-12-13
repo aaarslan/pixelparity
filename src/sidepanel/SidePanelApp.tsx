@@ -1,9 +1,10 @@
-import { useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Brand, Icon } from "../components/Brand";
 import { CaptureTools } from "../components/CaptureTools";
-import { OverlayTools } from "../components/OverlayTools";
-import { useInspector, type InspectorState } from "./useInspector";
 import { BreakpointRail, MetricDetails, PrimaryMetrics } from "../components/Metrics";
+import { OverlayTools } from "../components/OverlayTools";
+import { SettingsForm } from "../components/SettingsForm";
+import { useToast } from "../shared/announce";
 import {
   createPointId,
   createProfileId,
@@ -12,11 +13,14 @@ import {
   validateCustomProfiles,
   validateProfile,
 } from "../shared/breakpoints";
+import type { CaptureRect } from "../shared/capture";
+import { getAssignedShortcuts } from "../shared/chrome-runtime";
 import { MAX_BREAKPOINTS_PER_PROFILE, MAX_CUSTOM_PROFILES } from "../shared/constants";
 import { ERROR_CONTENT } from "../shared/errors";
 import { downloadJson, EXPORT_LABELS, serializeSnapshot } from "../shared/exports";
 import { formatTimestamp } from "../shared/format";
 import { serializeIssueReport } from "../shared/issue-report";
+import type { ElementMeasurement } from "../shared/overlay";
 import type {
   BreakpointProfile,
   ExportFormat,
@@ -24,6 +28,7 @@ import type {
   PreferencesV2,
   StableErrorCode,
 } from "../shared/types";
+import { type InspectorState, useInspector } from "./useInspector";
 
 export type PanelSection = "inspect" | "layout" | "capture" | "breakpoints" | "export";
 
@@ -280,6 +285,7 @@ function BreakpointManager({
         <label class="field-label">
           <span>Active profile</span>
           <select
+            name="active-profile"
             value={preferences.activeProfileId}
             onChange={(event) =>
               void onPreferencesChange({
@@ -312,8 +318,8 @@ function BreakpointManager({
         </div>
         {preferences.customProfiles.length === 0 ? (
           <p class="empty-copy">
-            Create a profile for your design system. Measurements remain local; only this
-            configuration may sync through Chrome.
+            Define breakpoints for your design system. Up to {MAX_CUSTOM_PROFILES} custom
+            profiles sync across Chrome.
           </p>
         ) : (
           <ul class="profile-list">
@@ -400,13 +406,13 @@ function ExportPanel({
         <p class="eyebrow">Portable snapshot</p>
         <h2>Copy or download</h2>
         <p class="supporting-copy">
-          Exports contain measurements and breakpoint context only—never the page URL,
-          title, content, or history.
+          Exports measurements and breakpoint context only—never page URLs, titles, content,
+          or browsing history.
         </p>
         <fieldset class="format-grid">
           <legend>Export format</legend>
           {(Object.keys(EXPORT_LABELS) as ExportFormat[]).map((item) => (
-            <label class={format === item ? "is-selected" : undefined} key={item}>
+            <label key={item}>
               <input
                 type="radio"
                 name="export-format"
@@ -417,12 +423,12 @@ function ExportPanel({
               <strong>{EXPORT_LABELS[item]}</strong>
               <span>
                 {item === "json"
-                  ? "Full versioned structure"
+                  ? "Versioned schema"
                   : item === "css"
                     ? "Custom properties"
                     : item === "markdown"
-                      ? "Documentation-ready"
-                      : "Spreadsheet-ready"}
+                      ? "Docs & PR table"
+                      : "Spreadsheet TSV"}
               </span>
             </label>
           ))}
@@ -465,13 +471,14 @@ function ExportPanel({
           </button>
         </div>
       </section>
+
       <section class="panel-card issue-report-card">
         <p class="eyebrow">Baseline comparison</p>
-        <h2>Copy an issue-ready report</h2>
+        <h2>Copy issue-ready report</h2>
         <p class="supporting-copy">
           {baseline
-            ? "A concise Markdown report carries the baseline and reproduced viewport, zoom, scale, DPR, and breakpoint values. Add product context manually."
-            : "Capture a baseline in Inspect, then reproduce the viewport or Chrome zoom mismatch to create a comparison report."}
+            ? "Markdown table comparing your baseline against the live viewport, zoom, DPR, and breakpoint."
+            : "Set a baseline in Inspect, then resize or zoom to generate a comparison table."}
         </p>
         <button
           class="button button--secondary"
@@ -490,6 +497,7 @@ function ExportPanel({
           <Icon name="copy" /> Copy issue-ready report
         </button>
       </section>
+
       {snapshot && (
         <section class="panel-card preview-card">
           <div class="section-heading">
@@ -518,230 +526,419 @@ function ExportPanel({
 
 export function SidePanelView(props: SidePanelViewProps) {
   const [section, setSection] = useState<PanelSection>(props.defaultSection ?? "inspect");
+  const [showSettings, setShowSettings] = useState(false);
   const [captureBusy, setCaptureBusy] = useState(false);
+  const [highlightOverflow, setHighlightOverflow] = useState(false);
+  const [overflowCount, setOverflowCount] = useState(0);
+  const [lockedElement, setLockedElement] = useState<ElementMeasurement | null>(null);
+  const [pendingCapture, setPendingCapture] = useState<{
+    id: number;
+    rect: CaptureRect;
+  } | null>(null);
+  const [shortcuts, setShortcuts] = useState<{
+    action: string | null;
+    inspector: string | null;
+  }>({ action: null, inspector: null });
+  const toast = useToast();
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
+  const backBtnRef = useRef<HTMLButtonElement>(null);
+  const captureSeq = useRef(0);
+
+  const announce = useCallback(
+    (message: string) => {
+      props.onStatus(message);
+      toast.show(message);
+    },
+    [props.onStatus, toast.show],
+  );
+
+  useEffect(() => {
+    if (props.status) toast.show(props.status);
+  }, [props.status, toast.show]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const assigned = await getAssignedShortcuts();
+        if (active) setShortcuts(assigned);
+      } catch {
+        // Shortcuts are optional UI hints.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!showSettings) return;
+    backBtnRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setShowSettings(false);
+      requestAnimationFrame(() => settingsBtnRef.current?.focus());
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showSettings]);
+
   const { snapshot, baseline, inspectorState, errorCode } = props;
   const profile = findProfile(
     props.preferences.activeProfileId,
     props.preferences.customProfiles,
   );
   const error = ERROR_CONTENT[errorCode];
+  const overflowPx = snapshot
+    ? Math.max(0, Math.round(snapshot.document.width - snapshot.viewport.layout.width))
+    : 0;
+
+  const handleCaptureLockedElement = (measurement: ElementMeasurement) => {
+    captureSeq.current += 1;
+    setPendingCapture({
+      id: captureSeq.current,
+      rect: {
+        x: measurement.x,
+        y: measurement.y,
+        width: measurement.width,
+        height: measurement.height,
+      },
+    });
+    setSection("capture");
+  };
 
   return (
     <div class="app-shell panel-shell">
       <header class="app-header panel-header">
-        <Brand compact />
-        <ConnectionPill state={inspectorState} />
-      </header>
-      <nav class="panel-nav" aria-label="Inspector sections">
-        {SECTIONS.map((item) => (
+        {showSettings ? (
           <button
+            ref={backBtnRef}
+            class="icon-button"
             type="button"
-            class={section === item.id ? "is-active" : undefined}
-            data-section={item.id}
-            aria-current={section === item.id ? "page" : undefined}
-            onClick={() => setSection(item.id)}
-            key={item.id}
+            aria-label="Back to inspector"
+            onClick={() => {
+              setShowSettings(false);
+              requestAnimationFrame(() => settingsBtnRef.current?.focus());
+            }}
           >
-            <Icon name={item.icon} />
-            {item.label}
+            <Icon name="back" />
           </button>
-        ))}
-      </nav>
-      <main class="app-scroll panel-main">
-        <h1 class="sr-only">PixelParity layout toolkit</h1>
-        {inspectorState === "connecting" && !snapshot && (
-          <section class="state-view" role="status">
-            <span class="loader" aria-hidden="true" />
-            <h1>Connecting to this tab</h1>
-            <p>Live measurements will appear here.</p>
-          </section>
+        ) : (
+          <Brand compact />
         )}
-        {inspectorState === "error" && !snapshot && (
-          <section class="state-view state-view--error" role="alert">
-            <span class="state-symbol" aria-hidden="true">
-              !
-            </span>
-            <h1>{error.title}</h1>
-            <p>{error.message}</p>
-            {(errorCode === "ACCESS_REVOKED" || errorCode === "BRIDGE_UNAVAILABLE") && (
-              <p>Open PixelParity from the toolbar on this page to grant access again.</p>
-            )}
-            {errorCode !== "RESTRICTED_PAGE" && (
-              <button
-                class="button button--primary"
-                type="button"
-                onClick={props.onReconnect}
-              >
-                {error.action}
-              </button>
-            )}
-          </section>
-        )}
-        {snapshot && section === "inspect" && (
-          <div class="panel-section-stack">
-            {inspectorState === "error" && (
-              <div class="reconnect-banner" role="alert">
-                <div>
-                  <strong>{error.title}</strong>
-                  <span class="reconnect-copy">{error.message}</span>
-                </div>
-                <button
-                  class="button button--secondary"
-                  type="button"
-                  onClick={props.onReconnect}
-                >
-                  {error.action}
-                </button>
-              </div>
-            )}
-            <PrimaryMetrics snapshot={snapshot} baseline={baseline} />
-            <section
-              class="panel-card layout-signals"
-              aria-labelledby="layout-signals-title"
+        {showSettings ? (
+          <h1 class="view-title">Settings</h1>
+        ) : (
+          <div class="header-actions">
+            <ConnectionPill state={inspectorState} />
+            <button
+              ref={settingsBtnRef}
+              class="icon-button"
+              type="button"
+              aria-label="Open settings"
+              title="Settings"
+              onClick={() => setShowSettings(true)}
             >
-              <div class="section-heading">
-                <div>
-                  <p class="eyebrow">At a glance</p>
-                  <h2 id="layout-signals-title">Layout checks</h2>
-                </div>
-                <span
-                  class={`signal-dot ${snapshot.document.width > snapshot.viewport.layout.width + 1 ? "signal-dot--warning" : ""}`}
-                  aria-hidden="true"
-                />
-              </div>
-              <dl class="metric-list">
-                <div class="metric-row">
-                  <dt>Horizontal overflow</dt>
-                  <dd
-                    class={
-                      snapshot.document.width > snapshot.viewport.layout.width + 1
-                        ? "signal-warning"
-                        : undefined
-                    }
-                  >
-                    {Math.max(
-                      0,
-                      Math.round(snapshot.document.width - snapshot.viewport.layout.width),
-                    )}{" "}
-                    px
-                  </dd>
-                </div>
-                <div class="metric-row">
-                  <dt>Next breakpoint</dt>
-                  <dd>
-                    {snapshot.breakpoint.nextMinWidth === null
-                      ? "Largest range"
-                      : `${Math.max(0, Math.ceil(snapshot.breakpoint.nextMinWidth - snapshot.viewport.layout.width))} px away`}
-                  </dd>
-                </div>
-              </dl>
-            </section>
-            <section class="baseline-card">
-              <div>
-                <Icon name="baseline" />
-                <div>
-                  <strong>
-                    {baseline ? "Comparing with baseline" : "Capture a baseline"}
-                  </strong>
-                  <span class="baseline-copy">
-                    {baseline
-                      ? `Saved at ${new Date(baseline.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-                      : "Keep one snapshot in memory and watch deltas live."}
-                  </span>
-                </div>
-              </div>
-              {baseline ? (
-                <button
-                  class="button button--quiet"
-                  type="button"
-                  onClick={props.onClearBaseline}
-                >
-                  Clear
-                </button>
-              ) : (
-                <button
-                  class="button button--secondary"
-                  type="button"
-                  onClick={props.onSetBaseline}
-                >
-                  Set baseline
-                </button>
-              )}
-            </section>
-            <section class="panel-card">
-              <div class="section-heading">
-                <div>
-                  <p class="eyebrow">Current range</p>
-                  <h2>{profile.name}</h2>
-                </div>
-                <span class="breakpoint-badge">{snapshot.breakpoint.label}</span>
-              </div>
-              <BreakpointRail
-                profile={profile}
-                activePointId={snapshot.breakpoint.pointId}
-              />
-            </section>
-            <MetricDetails snapshot={snapshot} baseline={baseline} openSection="viewport" />
+              <Icon name="settings" />
+            </button>
           </div>
         )}
-        {section === "breakpoints" && (
-          <BreakpointManager
-            preferences={props.preferences}
-            snapshot={snapshot}
-            onPreferencesChange={props.onPreferencesChange}
-          />
-        )}
-        {props.tabId !== undefined && (
+      </header>
+
+      {!showSettings && (
+        <nav class="panel-nav" aria-label="Inspector sections">
+          {SECTIONS.map((item) => (
+            <button
+              type="button"
+              class={section === item.id ? "is-active" : undefined}
+              data-section={item.id}
+              aria-current={section === item.id ? "page" : undefined}
+              onClick={() => setSection(item.id)}
+              key={item.id}
+            >
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      <main class="app-scroll panel-main">
+        {showSettings ? (
+          <div class="panel-section-stack">
+            <section class="panel-card">
+              <SettingsForm
+                preferences={props.preferences}
+                shortcuts={shortcuts}
+                onChange={(patch) => {
+                  void props.onPreferencesChange({ ...props.preferences, ...patch });
+                  announce("Preferences updated.");
+                }}
+              />
+            </section>
+          </div>
+        ) : (
           <>
-            <div hidden={section !== "layout"}>
-              <OverlayTools
-                tabId={props.tabId}
-                locked={captureBusy}
-                enabled={inspectorState === "live"}
-                onStatus={props.onStatus}
+            <h1 class="sr-only">PixelParity layout toolkit</h1>
+            {inspectorState === "connecting" && !snapshot && (
+              <section class="state-view" role="status">
+                <span class="loader" aria-hidden="true" />
+                <h1>Connecting to this tab</h1>
+                <p>Live measurements will appear here.</p>
+              </section>
+            )}
+            {inspectorState === "error" && !snapshot && (
+              <section class="state-view state-view--error" role="alert">
+                <span class="state-symbol" aria-hidden="true">
+                  !
+                </span>
+                <h1>{error.title}</h1>
+                <p>{error.message}</p>
+                {errorCode === "ACCESS_REVOKED" || errorCode === "BRIDGE_UNAVAILABLE" ? (
+                  <p class="reconnect-hint">
+                    Click <strong>PixelParity</strong> in the Chrome toolbar or press{" "}
+                    <kbd>{shortcuts.inspector ?? "Alt+Shift+I"}</kbd> to restore access —
+                    this panel reconnects automatically.
+                  </p>
+                ) : null}
+                {errorCode !== "RESTRICTED_PAGE" && (
+                  <button
+                    class="button button--primary"
+                    type="button"
+                    onClick={props.onReconnect}
+                  >
+                    {error.action}
+                  </button>
+                )}
+              </section>
+            )}
+            {snapshot && section === "inspect" && (
+              <div class="panel-section-stack">
+                {inspectorState === "error" && (
+                  <div class="reconnect-banner" role="alert">
+                    <div>
+                      <strong>{error.title}</strong>
+                      <span class="reconnect-copy">{error.message}</span>
+                    </div>
+                    <button
+                      class="button button--secondary"
+                      type="button"
+                      onClick={props.onReconnect}
+                    >
+                      {error.action}
+                    </button>
+                  </div>
+                )}
+                <PrimaryMetrics snapshot={snapshot} baseline={baseline} />
+                <section
+                  class="panel-card layout-signals"
+                  aria-labelledby="layout-signals-title"
+                >
+                  <div class="section-heading">
+                    <div>
+                      <p class="eyebrow">At a glance</p>
+                      <h2 id="layout-signals-title">Layout checks</h2>
+                    </div>
+                    <span
+                      class={`signal-dot ${overflowPx > 1 ? "signal-dot--warning" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <dl class="metric-list">
+                    <div class="metric-row">
+                      <dt>Horizontal overflow</dt>
+                      <dd class={overflowPx > 1 ? "signal-warning" : undefined}>
+                        {overflowPx} px
+                      </dd>
+                    </div>
+                    <div class="metric-row">
+                      <dt>Next breakpoint</dt>
+                      <dd>
+                        {snapshot.breakpoint.nextMinWidth === null
+                          ? "Largest range"
+                          : `${Math.max(0, Math.ceil(snapshot.breakpoint.nextMinWidth - snapshot.viewport.layout.width))} px away`}
+                      </dd>
+                    </div>
+                  </dl>
+                  {overflowPx > 1 && props.tabId !== undefined && (
+                    <button
+                      class={`button ${highlightOverflow ? "button--primary" : "button--secondary"} overflow-action`}
+                      type="button"
+                      aria-pressed={highlightOverflow}
+                      disabled={inspectorState !== "live" || captureBusy}
+                      onClick={() => {
+                        const next = !highlightOverflow;
+                        setHighlightOverflow(next);
+                        announce(
+                          next
+                            ? "Overflowing elements highlighted on page."
+                            : "Overflow highlights cleared.",
+                        );
+                      }}
+                    >
+                      <Icon name="overflow" />
+                      {highlightOverflow
+                        ? `Hide overflow highlights${overflowCount > 0 ? ` (${overflowCount})` : ""}`
+                        : "Highlight overflowing elements"}
+                    </button>
+                  )}
+                </section>
+                <section class="baseline-card">
+                  <div>
+                    <Icon name="baseline" />
+                    <div>
+                      <strong>
+                        {baseline ? "Comparing with baseline" : "Capture a baseline"}
+                      </strong>
+                      <span class="baseline-copy">
+                        {baseline
+                          ? `Saved at ${new Date(baseline.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                          : "Keep one snapshot in memory and watch deltas live."}
+                      </span>
+                    </div>
+                  </div>
+                  {baseline ? (
+                    <button
+                      class="button button--quiet"
+                      type="button"
+                      onClick={props.onClearBaseline}
+                    >
+                      Clear
+                    </button>
+                  ) : (
+                    <button
+                      class="button button--secondary"
+                      type="button"
+                      onClick={props.onSetBaseline}
+                    >
+                      Set baseline
+                    </button>
+                  )}
+                </section>
+                <section class="panel-card">
+                  <div class="section-heading">
+                    <div>
+                      <p class="eyebrow">Current range</p>
+                      <h2>{profile.name}</h2>
+                    </div>
+                    <span class="breakpoint-badge">{snapshot.breakpoint.label}</span>
+                  </div>
+                  <BreakpointRail
+                    profile={profile}
+                    activePointId={snapshot.breakpoint.pointId}
+                  />
+                </section>
+                <MetricDetails
+                  snapshot={snapshot}
+                  baseline={baseline}
+                  openSection="viewport"
+                />
+              </div>
+            )}
+            {section === "breakpoints" && (
+              <BreakpointManager
+                preferences={props.preferences}
+                snapshot={snapshot}
+                onPreferencesChange={props.onPreferencesChange}
               />
-            </div>
-            <div hidden={section !== "capture"}>
-              <CaptureTools
-                tabId={props.tabId}
-                onBusyChange={setCaptureBusy}
-                enabled={inspectorState === "live"}
-                onStatus={props.onStatus}
+            )}
+            {props.tabId !== undefined && (
+              <>
+                <div hidden={section !== "layout"}>
+                  <OverlayTools
+                    tabId={props.tabId}
+                    locked={captureBusy}
+                    enabled={inspectorState === "live"}
+                    {...(snapshot ? { viewportWidth: snapshot.viewport.layout.width } : {})}
+                    highlightOverflow={highlightOverflow}
+                    onOverflowChange={(nextEnabled, count) => {
+                      setHighlightOverflow(nextEnabled);
+                      if (typeof count === "number") setOverflowCount(count);
+                    }}
+                    onMeasurementChange={(measurement) =>
+                      setLockedElement(measurement?.locked ? measurement : null)
+                    }
+                    onCaptureElement={handleCaptureLockedElement}
+                    onStatus={announce}
+                  />
+                </div>
+                <div hidden={section !== "capture"}>
+                  <CaptureTools
+                    tabId={props.tabId}
+                    onBusyChange={setCaptureBusy}
+                    enabled={inspectorState === "live"}
+                    lockedElement={lockedElement}
+                    pendingElementCapture={pendingCapture}
+                    onStatus={announce}
+                  />
+                </div>
+              </>
+            )}
+            {section === "export" && (
+              <ExportPanel
+                snapshot={snapshot}
+                baseline={baseline}
+                preferences={props.preferences}
+                onPreferencesChange={props.onPreferencesChange}
+                onStatus={announce}
               />
-            </div>
+            )}
           </>
         )}
-        {section === "export" && (
-          <ExportPanel
-            snapshot={snapshot}
-            baseline={baseline}
-            preferences={props.preferences}
-            onPreferencesChange={props.onPreferencesChange}
-            onStatus={props.onStatus}
-          />
-        )}
       </main>
+
+      {toast.visible && toast.message && (
+        <section
+          class="toast-banner"
+          aria-label="Notification"
+          onMouseEnter={toast.pause}
+          onMouseLeave={toast.resume}
+          onFocusIn={toast.pause}
+          onFocusOut={toast.resume}
+        >
+          <span>{toast.message}</span>
+          <button
+            class="toast-close"
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={toast.dismiss}
+          >
+            <Icon name="close" />
+          </button>
+        </section>
+      )}
+
       <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {props.status}
+        {props.status || toast.message}
       </div>
     </div>
   );
 }
 
-function parseTabId(): number | null {
-  const value = Number.parseInt(
-    new URLSearchParams(window.location.search).get("tabId") ?? "",
-    10,
-  );
-  return Number.isInteger(value) && value >= 0 ? value : null;
+function parseInitialParams(): { tabId: number | null; section: PanelSection } {
+  const params = new URLSearchParams(window.location.search);
+  const parsedId = Number.parseInt(params.get("tabId") ?? "", 10);
+  const tabId = Number.isInteger(parsedId) && parsedId >= 0 ? parsedId : null;
+  const rawSection = params.get("section");
+  const validSections: readonly PanelSection[] = [
+    "inspect",
+    "layout",
+    "capture",
+    "breakpoints",
+    "export",
+  ];
+  const section = validSections.find((item) => item === rawSection) ?? "inspect";
+  return { tabId, section };
 }
 
 export function SidePanelApp() {
-  const tabId = parseTabId();
-  const inspector = useInspector(tabId);
+  const { tabId: initialTabId, section } = parseInitialParams();
+  const inspector = useInspector(initialTabId);
   return (
     <SidePanelView
-      {...(tabId === null ? {} : { tabId })}
+      {...(inspector.tabId === null ? {} : { tabId: inspector.tabId })}
+      defaultSection={section}
       preferences={inspector.preferences}
       snapshot={inspector.snapshot}
       baseline={inspector.baseline}

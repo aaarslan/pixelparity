@@ -1,0 +1,96 @@
+{
+  "generatedAt": "2026-12-13T22:57:27.157Z",
+  "extensionVersion": "3.1.0",
+  "browser": "Chrome/157.0.8103.50",
+  "source": "Installed unpacked extension; real popup, side panel, content overlay, and captureVisibleTab result",
+  "fixture": "store/source/fixture.html",
+  "fixtureSha256": "053346a225d3726b8a14a984384f7253831017992c57ce8ff81065251faed8e5",
+  "inspectedTabId": 1743671766,
+  "fixtureViewport": {
+    "width": 900,
+    "height": 800,
+    "deviceScaleFactor": 1
+  },
+  "fixtureSizing": "Native Chrome window bounds; device-metrics emulation disabled; device scale 1",
+  "panelViewport": {
+    "width": 380,
+    "height": 800,
+    "deviceScaleFactor": 1
+  },
+  "panelSizing": "Real side-panel target rendered at 380×800 via Puppeteer; no synthetic state",
+  "output": {
+    "width": 1280,
+    "height": 800,
+    "composition": "Unscaled fixture at x=0 and real side panel at x=900"
+  },
+  "screenshots": [
+    {
+      "filename": "01-inspect.png",
+      "section": "inspect",
+      "verified": {
+        "viewport": [
+          900,
+          800
+        ],
+        "live": true
+      },
+      "sha256": "709d157a240b8e230cb8bd9aa00ea517134e3a6a8ab1dcbe7f14b6730e1ea070"
+    },
+    {
+      "filename": "02-layout-grid.png",
+      "section": "layout",
+      "verified": {
+        "grid": "12 columns",
+        "rulers": true
+      },
+      "sha256": "01d784e2cd1a0aff94a8300f7a0e3f40b2c74768c25b92f24c8a0161ddfab419"
+    },
+    {
+      "filename": "03-element-inspection.png",
+      "section": "layout",
+      "verified": {
+        "lockedElement": "article",
+        "width": 252,
+        "height": 62.59375,
+        "distanceGuides": true
+      },
+      "sha256": "07c9beddbfc735ada958ab298f7dd42fce732999ecfaa7fec0224f203a981dc8"
+    },
+    {
+      "filename": "04-capture.png",
+      "section": "capture",
+      "verified": {
+        "screenshot": "chrome.tabs.captureVisibleTab via Viewport button",
+        "nativeCaptureGeometry": {
+          "width": 900,
+          "height": 800,
+          "dpr": 1
+        },
+        "image": [
+          900,
+          800
+        ],
+        "temporaryPreview": true
+      },
+      "sha256": "0184ecd5b4098560bd811033c6f141d0f704a891eb0bdc3f4bc17596b5a7ad12"
+    },
+    {
+      "filename": "05-compare-export.png",
+      "section": "export",
+      "verified": {
+        "exportFormat": "Markdown",
+        "baselineViewport": [
+          1024,
+          800
+        ],
+        "currentViewport": [
+          900,
+          800
+        ],
+        "verifiedWidthDelta": -124,
+        "issueReportEnabled": true
+      },
+      "sha256": "46542ff3d13070d77beb33b5ae9a2254cbc12efae542d5b5d0369bef316403eb"
+    }
+  ]
+}

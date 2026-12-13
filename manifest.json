@@ -2,13 +2,17 @@
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
   "short_name": "__MSG_extensionShortName__",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "__MSG_extensionDescription__",
   "default_locale": "en",
   "minimum_chrome_version": "116",
   "author": "aaarslan",
   "homepage_url": "https://github.com/aaarslan/pixelparity",
   "permissions": ["activeTab", "scripting", "storage", "sidePanel"],
+  "background": {
+    "service_worker": "sw.js",
+    "type": "module"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
@@ -38,6 +42,13 @@
         "mac": "Alt+Shift+V"
       },
       "description": "__MSG_commandOpenDescription__"
+    },
+    "open-inspector": {
+      "suggested_key": {
+        "default": "Alt+Shift+I",
+        "mac": "Alt+Shift+I"
+      },
+      "description": "__MSG_commandInspectorDescription__"
     }
   }
 }

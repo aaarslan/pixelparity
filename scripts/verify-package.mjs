@@ -1,7 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist");
@@ -21,6 +20,7 @@ export const RUNTIME_FILES = [
   "popup.js",
   "sidepanel.html",
   "sidepanel.js",
+  "sw.js",
 ];
 
 async function walk(directory, prefix = "") {
@@ -70,9 +70,13 @@ export async function verifyPackage() {
     throw new Error("English must remain the default locale.");
   if (
     manifest.action?.default_popup !== "popup.html" ||
-    manifest.side_panel?.default_path !== "sidepanel.html"
+    manifest.side_panel?.default_path !== "sidepanel.html" ||
+    manifest.background?.service_worker !== "sw.js" ||
+    manifest.background?.type !== "module"
   ) {
-    throw new Error("Popup or side-panel entry point changed unexpectedly.");
+    throw new Error(
+      "Popup, side-panel, or service-worker entry point changed unexpectedly.",
+    );
   }
   if (messages.extensionName?.message !== "PixelParity — Layout, Grid & Capture")
     throw new Error("Localized extension title does not match the approved listing.");
@@ -84,7 +88,6 @@ export async function verifyPackage() {
     "host_permissions",
     "optional_permissions",
     "optional_host_permissions",
-    "background",
     "content_scripts",
     "externally_connectable",
     "web_accessible_resources",
@@ -115,6 +118,7 @@ export async function verifyPackage() {
     "popup.js",
     "sidepanel.html",
     "sidepanel.js",
+    "sw.js",
   ]) {
     const content = await readFile(path.join(dist, file), "utf8");
     const withoutMarkupNamespaces = content.replaceAll(

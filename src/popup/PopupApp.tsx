@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Brand, Icon } from "../components/Brand";
 import { BreakpointRail, MetricDetails, PrimaryMetrics } from "../components/Metrics";
-import { findProfile, getAllProfiles } from "../shared/breakpoints";
+import { SettingsForm } from "../components/SettingsForm";
+import { useToast } from "../shared/announce";
+import { findProfile } from "../shared/breakpoints";
 import {
+  applyToolbarAction,
   getActiveTabId,
-  getAssignedShortcut,
+  getAssignedShortcuts,
+  notifyTabAccessGranted,
   openSidePanel,
   prepareSidePanel,
   requestSnapshot,
@@ -12,16 +16,13 @@ import {
 import { DEFAULT_PREFERENCES } from "../shared/constants";
 import { ERROR_CONTENT, toStableError } from "../shared/errors";
 import { EXPORT_LABELS, serializeSnapshot } from "../shared/exports";
-import { initializeStorage, savePreferences } from "../shared/storage";
+import {
+  initializeStorage,
+  savePreferences,
+  subscribePreferences,
+} from "../shared/storage";
 import { applyPreferencesToDocument } from "../shared/theme";
-import type {
-  DensityPreference,
-  ExportFormat,
-  MetricsSnapshotV2,
-  PreferencesV2,
-  StableErrorCode,
-  ThemePreference,
-} from "../shared/types";
+import type { MetricsSnapshotV2, PreferencesV2, StableErrorCode } from "../shared/types";
 
 type View = "metrics" | "settings";
 type LoadState = "loading" | "ready" | "error";
@@ -32,10 +33,14 @@ export function PopupApp() {
   const [loadState, setLoadState] = useState<LoadState>("loading");
   const [errorCode, setErrorCode] = useState<StableErrorCode>("UNKNOWN");
   const [view, setView] = useState<View>("metrics");
-  const [status, setStatus] = useState("");
-  const [shortcut, setShortcut] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [shortcuts, setShortcuts] = useState<{
+    action: string | null;
+    inspector: string | null;
+  }>({ action: null, inspector: null });
   const [tabId, setTabId] = useState<number | null>(null);
   const [panelReady, setPanelReady] = useState(false);
+  const toast = useToast();
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -49,13 +54,21 @@ export function PopupApp() {
     try {
       const activeTabId = await getActiveTabId();
       setTabId(activeTabId);
-      const panelPreparation = prepareSidePanel(activeTabId)
-        .then(() => setPanelReady(true))
-        .catch(() => setPanelReady(false));
-      const nextSnapshot = await requestSnapshot(activeTabId, prefs);
+      const preparePanel = async () => {
+        try {
+          await prepareSidePanel(activeTabId);
+          setPanelReady(true);
+        } catch {
+          setPanelReady(false);
+        }
+      };
+      const [nextSnapshot] = await Promise.all([
+        requestSnapshot(activeTabId, prefs),
+        preparePanel(),
+      ]);
       setSnapshot(nextSnapshot);
       setLoadState("ready");
-      await panelPreparation;
+      await notifyTabAccessGranted(activeTabId);
     } catch (error) {
       const stable = toStableError(error);
       setErrorCode(stable.code);
@@ -67,13 +80,13 @@ export function PopupApp() {
     let cancelled = false;
     void (async () => {
       try {
-        const [storedPreferences, assignedShortcut] = await Promise.all([
+        const [storedPreferences, assignedShortcuts] = await Promise.all([
           initializeStorage(),
-          getAssignedShortcut().catch(() => null),
+          getAssignedShortcuts().catch(() => ({ action: null, inspector: null })),
         ]);
         if (cancelled) return;
         setPreferences(storedPreferences);
-        setShortcut(assignedShortcut);
+        setShortcuts(assignedShortcuts);
         applyPreferencesToDocument(storedPreferences);
         await inspect(storedPreferences);
       } catch (error) {
@@ -83,8 +96,16 @@ export function PopupApp() {
         setLoadState("error");
       }
     })();
+
+    const unsubscribe = subscribePreferences((next) => {
+      if (cancelled) return;
+      setPreferences(next);
+      applyPreferencesToDocument(next);
+    });
+
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [inspect]);
 
@@ -104,6 +125,9 @@ export function PopupApp() {
     const next = await savePreferences({ ...preferences, ...patch });
     setPreferences(next);
     applyPreferencesToDocument(next);
+    if ("toolbarAction" in patch) {
+      await applyToolbarAction(next.toolbarAction).catch(() => {});
+    }
     if (snapshot) {
       const profile = findProfile(next.activeProfileId, next.customProfiles);
       setSnapshot({
@@ -118,15 +142,28 @@ export function PopupApp() {
     }
   };
 
+  const cycleTheme = () => {
+    const nextTheme =
+      preferences.theme === "dark"
+        ? "light"
+        : preferences.theme === "light"
+          ? "system"
+          : "dark";
+    void updatePreferences({ theme: nextTheme });
+    toast.show(`Theme: ${nextTheme}.`);
+  };
+
   const copySnapshot = async () => {
     if (!snapshot) return;
     try {
       await navigator.clipboard.writeText(
         serializeSnapshot(snapshot, preferences.defaultExportFormat),
       );
-      setStatus(`${EXPORT_LABELS[preferences.defaultExportFormat]} snapshot copied.`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+      toast.show(`${EXPORT_LABELS[preferences.defaultExportFormat]} snapshot copied.`);
     } catch {
-      setStatus("Copy failed. Try again from the popup.");
+      toast.show("Copy failed. Try again from the popup.");
     }
   };
 
@@ -137,12 +174,15 @@ export function PopupApp() {
       await openSidePanel(tabId);
       window.close();
     } catch {
-      setStatus("Live inspector could not open. Try reopening PixelParity.");
+      toast.show("Live inspector could not open. Try reopening PixelParity.");
     }
   };
 
   const profile = findProfile(preferences.activeProfileId, preferences.customProfiles);
   const error = ERROR_CONTENT[errorCode];
+  const overflowPx = snapshot
+    ? Math.max(0, Math.round(snapshot.document.width - snapshot.viewport.layout.width))
+    : 0;
 
   return (
     <div class="app-shell popup-shell" aria-busy={loadState === "loading"}>
@@ -167,8 +207,18 @@ export function PopupApp() {
             <button
               class="icon-button"
               type="button"
+              onClick={cycleTheme}
+              aria-label={`Switch theme (current: ${preferences.theme})`}
+              title={`Theme: ${preferences.theme}`}
+            >
+              <Icon name={preferences.theme === "light" ? "sun" : "moon"} />
+            </button>
+            <button
+              class="icon-button"
+              type="button"
               onClick={() => void inspect(preferences)}
               aria-label="Refresh metrics"
+              title="Refresh metrics"
             >
               <Icon name="refresh" />
             </button>
@@ -178,6 +228,7 @@ export function PopupApp() {
               type="button"
               onClick={() => setView("settings")}
               aria-label="Open settings"
+              title="Settings"
             >
               <Icon name="settings" />
             </button>
@@ -187,83 +238,19 @@ export function PopupApp() {
 
       {view === "settings" ? (
         <main class="app-scroll settings-view">
-          <p class="eyebrow">Extension preferences</p>
-          <h2>Make the inspector yours</h2>
-          <p class="supporting-copy">
-            Only these preferences are saved. Chrome may sync them when browser sync is
-            enabled.
-          </p>
-          <div class="settings-form">
-            <label>
-              <span>Theme</span>
-              <select
-                value={preferences.theme}
-                onChange={(event) =>
-                  void updatePreferences({
-                    theme: event.currentTarget.value as ThemePreference,
-                  })
-                }
-              >
-                <option value="system">Follow system</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
-            <label>
-              <span>Density</span>
-              <select
-                value={preferences.density}
-                onChange={(event) =>
-                  void updatePreferences({
-                    density: event.currentTarget.value as DensityPreference,
-                  })
-                }
-              >
-                <option value="comfortable">Comfortable</option>
-                <option value="compact">Compact</option>
-              </select>
-            </label>
-            <label>
-              <span>Breakpoint profile</span>
-              <select
-                value={preferences.activeProfileId}
-                onChange={(event) =>
-                  void updatePreferences({ activeProfileId: event.currentTarget.value })
-                }
-              >
-                {getAllProfiles(preferences.customProfiles).map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span>Copy snapshot format</span>
-              <select
-                value={preferences.defaultExportFormat}
-                onChange={(event) =>
-                  void updatePreferences({
-                    defaultExportFormat: event.currentTarget.value as ExportFormat,
-                  })
-                }
-              >
-                {(Object.keys(EXPORT_LABELS) as ExportFormat[]).map((format) => (
-                  <option value={format} key={format}>
-                    {EXPORT_LABELS[format]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          <SettingsForm
+            preferences={preferences}
+            shortcuts={shortcuts}
+            onChange={(patch) => void updatePreferences(patch)}
+          />
         </main>
       ) : (
         <main class="app-scroll">
           {loadState === "loading" && (
             <section class="state-view" role="status">
               <span class="loader" aria-hidden="true" />
-              <h1>Reading this display</h1>
-              <p>Measurements stay in this popup.</p>
+              <h1>Reading display metrics</h1>
+              <p>Measurements stay local to this popup.</p>
             </section>
           )}
           {loadState === "error" && (
@@ -294,7 +281,9 @@ export function PopupApp() {
                     <p class="eyebrow">Responsive range</p>
                     <h2>{profile.name}</h2>
                   </div>
-                  <span class="live-pill">On demand</span>
+                  <span class={`live-pill${overflowPx > 1 ? " live-pill--warning" : ""}`}>
+                    {overflowPx > 1 ? `+${overflowPx} px overflow` : "No overflow"}
+                  </span>
                 </div>
                 <BreakpointRail
                   profile={profile}
@@ -307,6 +296,27 @@ export function PopupApp() {
         </main>
       )}
 
+      {toast.visible && toast.message && (
+        <section
+          class="toast-banner"
+          aria-label="Notification"
+          onMouseEnter={toast.pause}
+          onMouseLeave={toast.resume}
+          onFocusIn={toast.pause}
+          onFocusOut={toast.resume}
+        >
+          <span>{toast.message}</span>
+          <button
+            class="toast-close"
+            type="button"
+            aria-label="Dismiss notification"
+            onClick={toast.dismiss}
+          >
+            <Icon name="close" />
+          </button>
+        </section>
+      )}
+
       {view === "metrics" && loadState === "ready" && snapshot && (
         <footer class="action-dock">
           <div class="button-row">
@@ -315,7 +325,8 @@ export function PopupApp() {
               type="button"
               onClick={() => void copySnapshot()}
             >
-              <Icon name="copy" /> Copy snapshot
+              <Icon name={copied ? "check" : "copy"} />{" "}
+              {copied ? "Copied" : "Copy snapshot"}
             </button>
             <button
               class="button button--primary"
@@ -327,12 +338,17 @@ export function PopupApp() {
             </button>
           </div>
           <p class="shortcut-note">
-            {shortcut ? `Toolbar shortcut: ${shortcut}` : "No toolbar shortcut assigned"}
+            {shortcuts.inspector
+              ? `Popup: ${shortcuts.action ?? "—"} · Panel: ${shortcuts.inspector}`
+              : shortcuts.action
+                ? `Shortcut: ${shortcuts.action}`
+                : "Customize shortcuts in chrome://extensions/shortcuts"}
           </p>
         </footer>
       )}
+
       <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {status}
+        {toast.message}
       </div>
     </div>
   );

@@ -2,42 +2,35 @@
 
 ## Supported versions
 
-Security fixes are developed on the default branch and included in the next release.
-Use the latest published Chrome Web Store version. Older versions do not receive
-separate backports.
+Security fixes are developed on `main` and shipped in the next Chrome Web Store
+release. Always use the latest published version.
 
-## Report a vulnerability
+## Reporting a vulnerability
 
 Email **arslan.abdallah@gmail.com** privately with:
 
-- The affected PixelParity and Chrome versions
-- Reproduction steps or a minimal proof of concept
-- The observed impact and any suggested mitigation
+- Affected PixelParity and Chrome versions
+- Minimal reproduction steps or proof of concept
+- Observed impact and any suggested mitigation
 
-Please avoid posting exploitable details in public issues before a fix is available.
-This project does not operate a paid bug-bounty program.
+Please avoid posting exploitable details in public issues before a fix is released.
 
-## Security design
+## Security architecture
 
-PixelParity uses Manifest V3 and four permissions: `activeTab`, `scripting`, `storage`,
-and `sidePanel`. It has no permanent host permissions, externally connectable entry
-points, remote code, or extension network requests.
+PixelParity uses Manifest V3 with four minimal permissions (`activeTab`, `scripting`,
+`storage`, `sidePanel`), a stateless event-driven service worker, and zero host
+permissions, externally connectable endpoints, web-accessible resources, or remote
+code.
 
-Page helpers run in isolated worlds after user invocation. Their message contracts
-are validated; captured image data stays in the extension UI. Element inspection reads
-bounded computed layout properties without collecting text, identifiers, form values,
-or a DOM dump. Page-derived values are rendered as text.
-
-Capture is serialized, rate-limited, bounded in dimensions and frame count, and
-cancelled when its tab, page, window, viewport, or zoom changes. Capture cleanup
-restores temporary page styles and scrolling. It does not use the debugger or
-permanent website access.
-
-Preferences use trusted-context-only storage. Measurements, baseline comparisons,
-layout-tool settings, and screenshot previews remain in memory. The extension CSP
-blocks remote connections and scripts; local `data:` and `blob:` images support
-screenshot previews.
-
-Local verification covers type checking, formatting, linting, behavioral tests,
-packaged Chrome flows, package contents, and dependency auditing. See
-[the release checklist](store/release-checklist.md) for the recorded status of a release.
+- **Network isolation:** The extension CSP enforces `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'`.
+- **Isolated page helpers:** All injected scripts run in isolated worlds on demand
+  with validated message contracts. Visual overlays render inside closed Shadow DOM
+  roots without mutating page layout.
+- **Privacy-bounded inspection:** Element inspection extracts only bounded computed
+  layout, typography, and color properties — never DOM text, attributes, form values,
+  or URLs. Page-derived values are rendered exclusively as text.
+- **Bounded capture:** Captures are serialized with `navigator.locks`, rate-limited
+  to Chrome's quota, capped at 48 MP / 32,760 px / 40 frames, aborted on tab, window,
+  viewport, or zoom drift, and automatically restore temporary page changes.
+- **Trusted storage:** Preferences use `chrome.storage.sync` restricted to
+  `TRUSTED_CONTEXTS`; measurements, baselines, and screenshots stay in memory only.

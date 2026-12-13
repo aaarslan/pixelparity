@@ -184,8 +184,8 @@ export function serializeSnapshot(
 
 export const EXPORT_LABELS: Record<ExportFormat, string> = {
   json: "JSON",
-  css: "CSS variables",
-  markdown: "Markdown table",
+  css: "CSS vars",
+  markdown: "Markdown",
   tsv: "TSV",
 };
 

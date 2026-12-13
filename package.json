@@ -1,6 +1,6 @@
 {
   "name": "pixelparity",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -23,8 +23,7 @@
     "assets:store": "node scripts/capture-store-assets.mjs",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build:pack && npm run audit",
     "audit": "npm audit --audit-level=high",
-    "assets:promos": "node scripts/generate-promos.mjs",
-    "preview": "npm run build && node scripts/serve-preview.mjs"
+    "assets:promos": "node scripts/generate-promos.mjs"
   },
   "dependencies": {
     "preact": "10.29.7"

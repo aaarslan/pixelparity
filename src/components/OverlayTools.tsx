@@ -1,19 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { connectOverlay, type OverlayConnection } from "../overlay/client";
 import {
+  columnGeometry,
   DEFAULT_OVERLAY_SETTINGS,
   formatMeasurement,
   serializeElementMeasurement,
-  type BoxEdges,
   type ElementMeasurement,
   type GridType,
   type OverlaySettings,
 } from "../shared/overlay";
+import { Icon } from "./Brand";
+
+const GRID_SWATCHES = [
+  { color: "#3b82f6", name: "Blue" },
+  { color: "#ec4899", name: "Pink" },
+  { color: "#10b981", name: "Emerald" },
+  { color: "#f59e0b", name: "Amber" },
+  { color: "#8b5cf6", name: "Violet" },
+] as const;
 
 interface OverlayToolsProps {
   tabId: number;
   enabled: boolean;
   locked?: boolean;
+  viewportWidth?: number;
+  highlightOverflow?: boolean;
+  onOverflowChange?: (enabled: boolean, count?: number) => void;
+  onMeasurementChange?: (measurement: ElementMeasurement | null) => void;
+  onCaptureElement?: (measurement: ElementMeasurement) => void;
   onStatus?: (message: string) => void;
 }
 
@@ -119,14 +133,46 @@ function NumberField({
   );
 }
 
-function EdgeValues({ label, values }: { label: string; values: BoxEdges }) {
+function BoxModelDiagram({ measurement }: { measurement: ElementMeasurement }) {
+  const [mt, mr, mb, ml] = measurement.margin;
+  const [bt, br, bb, bl] = measurement.border;
+  const [pt, pr, pb, pl] = measurement.padding;
+  const contentWidth = Math.max(0, measurement.width - bl - br - pl - pr);
+  const contentHeight = Math.max(0, measurement.height - bt - bb - pt - pb);
+
   return (
-    <tr class="layout-edge-row">
-      <th scope="row">{label}</th>
-      {values.map((value, index) => (
-        <td key={`${label}-${index}`}>{formatMeasurement(value)}</td>
-      ))}
-    </tr>
+    <figure
+      class="box-model"
+      aria-label={`Box model: margin ${measurement.margin.map(formatMeasurement).join(" ")}, border ${measurement.border.map(formatMeasurement).join(" ")}, padding ${measurement.padding.map(formatMeasurement).join(" ")}, content ${formatMeasurement(contentWidth)} by ${formatMeasurement(contentHeight)} CSS pixels`}
+    >
+      <div class="box-layer box-layer--margin">
+        <span class="box-layer-label">Margin</span>
+        <span class="box-edge box-edge--top">{formatMeasurement(mt)}</span>
+        <span class="box-edge box-edge--right">{formatMeasurement(mr)}</span>
+        <span class="box-edge box-edge--bottom">{formatMeasurement(mb)}</span>
+        <span class="box-edge box-edge--left">{formatMeasurement(ml)}</span>
+
+        <div class="box-layer box-layer--border">
+          <span class="box-layer-label">Border</span>
+          <span class="box-edge box-edge--top">{formatMeasurement(bt)}</span>
+          <span class="box-edge box-edge--right">{formatMeasurement(br)}</span>
+          <span class="box-edge box-edge--bottom">{formatMeasurement(bb)}</span>
+          <span class="box-edge box-edge--left">{formatMeasurement(bl)}</span>
+
+          <div class="box-layer box-layer--padding">
+            <span class="box-layer-label">Padding</span>
+            <span class="box-edge box-edge--top">{formatMeasurement(pt)}</span>
+            <span class="box-edge box-edge--right">{formatMeasurement(pr)}</span>
+            <span class="box-edge box-edge--bottom">{formatMeasurement(pb)}</span>
+            <span class="box-edge box-edge--left">{formatMeasurement(pl)}</span>
+
+            <div class="box-layer--content">
+              {formatMeasurement(contentWidth)} × {formatMeasurement(contentHeight)}
+            </div>
+          </div>
+        </div>
+      </div>
+    </figure>
   );
 }
 
@@ -134,13 +180,22 @@ function MeasurementCard({
   measurement,
   disabled,
   onCopy,
+  onCapture,
   onResume,
 }: {
   measurement: ElementMeasurement;
   disabled: boolean;
   onCopy: () => void;
+  onCapture?: (() => void) | undefined;
   onResume: () => void;
 }) {
+  const contrastClass =
+    measurement.contrastGrade === "Fail"
+      ? "contrast-badge--fail"
+      : measurement.contrastGrade === "AA Large"
+        ? "contrast-badge--warn"
+        : "contrast-badge--pass";
+
   return (
     <section
       class="panel-card layout-measurement"
@@ -149,12 +204,15 @@ function MeasurementCard({
       <div class="section-heading">
         <div>
           <p class="eyebrow">
-            {measurement.locked ? "Locked element" : "Under your pointer"}
+            {measurement.locked ? "Locked element" : "Hovering element"}
           </p>
-          <h2 id="layout-measurement-title">&lt;{measurement.tag}&gt;</h2>
+          <h2 id="layout-measurement-title" class="mono-title">
+            &lt;{measurement.tag}&gt;
+          </h2>
         </div>
         <span class="layout-units">CSS px</span>
       </div>
+
       <div class="layout-bounds">
         <div>
           <span>Width</span>
@@ -165,39 +223,45 @@ function MeasurementCard({
           <strong>{formatMeasurement(measurement.height)}</strong>
         </div>
       </div>
-      <table class="layout-edge-table" aria-label="Computed box spacing in CSS pixels">
-        <thead>
-          <tr class="layout-edge-row layout-edge-heading">
-            <th scope="col">Spacing</th>
-            <th scope="col">Top</th>
-            <th scope="col">Right</th>
-            <th scope="col">Bottom</th>
-            <th scope="col">Left</th>
-          </tr>
-        </thead>
-        <tbody>
-          <EdgeValues label="Margin" values={measurement.margin} />
-          <EdgeValues label="Border" values={measurement.border} />
-          <EdgeValues label="Padding" values={measurement.padding} />
-        </tbody>
-      </table>
+
+      <BoxModelDiagram measurement={measurement} />
+
+      <div class="contrast-card">
+        <div class="contrast-swatches">
+          <span class="color-token">
+            <i
+              class="color-chip"
+              style={{ backgroundColor: measurement.textColor }}
+              aria-hidden="true"
+            />
+            <code>{measurement.textColor}</code>
+          </span>
+          <span class="color-sep" aria-hidden="true">
+            on
+          </span>
+          <span class="color-token">
+            <i
+              class="color-chip"
+              style={{ backgroundColor: measurement.backgroundColor }}
+              aria-hidden="true"
+            />
+            <code>{measurement.backgroundColor}</code>
+          </span>
+        </div>
+        <span class={`contrast-badge ${contrastClass}`}>
+          {measurement.contrastRatio.toFixed(2)}:1 · {measurement.contrastGrade}
+        </span>
+      </div>
+
       <dl class="layout-facts">
         <div>
-          <dt>Display</dt>
-          <dd>{measurement.display}</dd>
-        </div>
-        <div>
-          <dt>Position</dt>
-          <dd>{measurement.position}</dd>
-        </div>
-        <div>
-          <dt>Gap · row / column</dt>
+          <dt>Font</dt>
           <dd>
-            {measurement.rowGap} / {measurement.columnGap}
+            {measurement.fontFamily} · {measurement.fontWeight}
           </dd>
         </div>
         <div>
-          <dt>Font / line height</dt>
+          <dt>Size / line height</dt>
           <dd>
             {formatMeasurement(measurement.fontSize)} px /{" "}
             {measurement.lineHeight === null
@@ -205,22 +269,57 @@ function MeasurementCard({
               : `${formatMeasurement(measurement.lineHeight)} px`}
           </dd>
         </div>
+        <div>
+          <dt>Letter spacing · radius</dt>
+          <dd>
+            {measurement.letterSpacing} · {measurement.borderRadius}
+          </dd>
+        </div>
+        <div>
+          <dt>Layout</dt>
+          <dd>
+            {measurement.display} · {measurement.position}
+          </dd>
+        </div>
+        <div>
+          <dt>Gap (row / col)</dt>
+          <dd>
+            {measurement.rowGap} / {measurement.columnGap}
+          </dd>
+        </div>
       </dl>
+
+      {measurement.locked && (
+        <p class="layout-hint">
+          Hover another element on the page to measure pixel distances from this box.
+        </p>
+      )}
+
       <div class="button-row">
         <button class="button button--secondary" type="button" onClick={onCopy}>
-          Copy measurements
+          <Icon name="copy" /> Copy details
         </button>
-        {measurement.locked && (
+        {measurement.locked && onCapture && (
           <button
-            class="button button--quiet"
+            class="button button--primary"
             type="button"
             disabled={disabled}
-            onClick={onResume}
+            onClick={onCapture}
           >
-            Pick another
+            <Icon name="camera" /> Capture PNG
           </button>
         )}
       </div>
+      {measurement.locked && (
+        <button
+          class="button button--quiet"
+          type="button"
+          disabled={disabled}
+          onClick={onResume}
+        >
+          Pick another element
+        </button>
+      )}
     </section>
   );
 }
@@ -229,85 +328,134 @@ export function OverlayTools({
   tabId,
   enabled,
   locked = false,
+  viewportWidth,
+  highlightOverflow,
+  onOverflowChange,
+  onMeasurementChange,
+  onCaptureElement,
   onStatus,
 }: OverlayToolsProps) {
   const [settings, setSettings] = useState<OverlaySettings>({
     ...DEFAULT_OVERLAY_SETTINGS,
   });
   const [measurement, setMeasurement] = useState<ElementMeasurement | null>(null);
+  const [overflowCount, setOverflowCount] = useState<number>(0);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
   const connectionRef = useRef<OverlayConnection | null>(null);
+  const settingsRef = useRef(settings);
   const statusRef = useRef(onStatus);
+  const overflowCbRef = useRef(onOverflowChange);
+  const measurementCbRef = useRef(onMeasurementChange);
+  settingsRef.current = settings;
   statusRef.current = onStatus;
+  overflowCbRef.current = onOverflowChange;
+  measurementCbRef.current = onMeasurementChange;
 
   useEffect(() => {
     let cancelled = false;
     setConnected(false);
     setMeasurement(null);
+    setOverflowCount(0);
+    measurementCbRef.current?.(null);
     setSettings((current) => ({
       ...current,
       gridEnabled: false,
       rulers: false,
       inspect: false,
+      highlightOverflow: false,
     }));
     if (!enabled) return;
     setError("");
-    void connectOverlay(
-      tabId,
-      (event) => {
-        if (cancelled) return;
-        if (event.type === "PIXELPARITY/OVERLAY_STATE") setSettings(event.settings);
-        else setMeasurement(event.measurement);
-      },
-      () => {
-        if (cancelled) return;
-        connectionRef.current = null;
-        setConnected(false);
-        setMeasurement(null);
-        setSettings((current) => ({
-          ...current,
-          gridEnabled: false,
-          rulers: false,
-          inspect: false,
-        }));
-        setError(
-          "Layout tools disconnected. Reopen PixelParity from the toolbar on this page.",
+
+    void (async () => {
+      try {
+        const connection = await connectOverlay(
+          tabId,
+          (event) => {
+            if (cancelled) return;
+            if (event.type === "PIXELPARITY/OVERLAY_STATE") {
+              setSettings(event.settings);
+              overflowCbRef.current?.(event.settings.highlightOverflow);
+            } else if (event.type === "PIXELPARITY/OVERLAY_OVERFLOW") {
+              setOverflowCount(event.count);
+              overflowCbRef.current?.(settingsRef.current.highlightOverflow, event.count);
+            } else {
+              setMeasurement(event.measurement);
+              measurementCbRef.current?.(event.measurement);
+            }
+          },
+          () => {
+            if (cancelled) return;
+            connectionRef.current = null;
+            setConnected(false);
+            setMeasurement(null);
+            setOverflowCount(0);
+            measurementCbRef.current?.(null);
+            overflowCbRef.current?.(false, 0);
+            setSettings((current) => ({
+              ...current,
+              gridEnabled: false,
+              rulers: false,
+              inspect: false,
+              highlightOverflow: false,
+            }));
+            setError(
+              "Layout tools disconnected. Click PixelParity in the toolbar or press Alt+Shift+I to restore access.",
+            );
+          },
         );
-      },
-    )
-      .then((connection) => {
         if (cancelled) {
           connection.close();
           return;
         }
         connectionRef.current = connection;
         setConnected(true);
-      })
-      .catch(() => {
-        if (!cancelled)
+      } catch {
+        if (!cancelled) {
           setError(
-            "This page cannot be inspected. Reopen PixelParity from the toolbar on a normal website.",
+            "Layout tools are unavailable on this page. Click PixelParity in the toolbar on a standard webpage.",
           );
-      });
+        }
+      }
+    })();
+
     return () => {
       cancelled = true;
       connectionRef.current?.close();
       connectionRef.current = null;
     };
-  }, [tabId, enabled, retry]);
+  }, [tabId, enabled]);
 
   const disabled = !enabled || !connected || locked;
+
+  // Sync external overflow toggle triggered from the Inspect tab
+  useEffect(() => {
+    if (highlightOverflow === undefined || disabled) return;
+    if (highlightOverflow === settingsRef.current.highlightOverflow) return;
+    const next = { ...settingsRef.current, highlightOverflow };
+    try {
+      connectionRef.current?.send({ type: "PIXELPARITY/OVERLAY_SET", settings: next });
+      setSettings(next);
+    } catch {
+      setConnected(false);
+    }
+  }, [highlightOverflow, disabled]);
+
   const update = (patch: Partial<OverlaySettings>) => {
     if (disabled) return;
     const next = { ...settings, ...patch };
     try {
       connectionRef.current?.send({ type: "PIXELPARITY/OVERLAY_SET", settings: next });
       setSettings(next);
+      if ("highlightOverflow" in patch) {
+        overflowCbRef.current?.(next.highlightOverflow);
+      }
       setError("");
     } catch {
-      setError("The page connection was lost. Reopen PixelParity from the toolbar.");
+      setError(
+        "The page connection was lost. Click PixelParity in the toolbar to reconnect.",
+      );
       setConnected(false);
     }
   };
@@ -320,8 +468,12 @@ export function OverlayTools({
         gridEnabled: false,
         rulers: false,
         inspect: false,
+        highlightOverflow: false,
       }));
       setMeasurement(null);
+      setOverflowCount(0);
+      measurementCbRef.current?.(null);
+      overflowCbRef.current?.(false, 0);
       statusRef.current?.("All page overlays cleared.");
     } catch {
       setError(
@@ -334,9 +486,7 @@ export function OverlayTools({
     if (!measurement) return;
     try {
       await navigator.clipboard.writeText(serializeElementMeasurement(measurement));
-      statusRef.current?.(
-        "Element measurements copied. No page text or identifiers included.",
-      );
+      statusRef.current?.("Element measurements copied.");
     } catch {
       setError("Could not copy measurements. Keep this panel focused and try again.");
     }
@@ -347,19 +497,36 @@ export function OverlayTools({
     try {
       connectionRef.current?.send({ type: "PIXELPARITY/OVERLAY_RESUME" });
       setMeasurement(null);
+      measurementCbRef.current?.(null);
     } catch {
-      setError("The page connection was lost. Reopen PixelParity from the toolbar.");
+      setError(
+        "The page connection was lost. Click PixelParity in the toolbar to reconnect.",
+      );
     }
   };
 
-  const preset = (gridType: GridType, spacing?: number) =>
+  const preset = (
+    gridType: GridType,
+    config?: Partial<
+      Pick<OverlaySettings, "columns" | "gutter" | "margin" | "maxWidth" | "spacing">
+    >,
+  ) =>
     update({
       gridEnabled: true,
       gridType,
-      ...(spacing === undefined
-        ? { columns: 12, gutter: 24, margin: 24, maxWidth: 1200 }
-        : { spacing }),
+      ...config,
     });
+
+  const colMetrics =
+    viewportWidth && settings.gridType === "columns"
+      ? columnGeometry(viewportWidth, settings)
+      : null;
+
+  const hasAnyActive =
+    settings.gridEnabled ||
+    settings.rulers ||
+    settings.inspect ||
+    settings.highlightOverflow;
 
   return (
     <div class="layout-tools panel-section-stack">
@@ -368,34 +535,64 @@ export function OverlayTools({
           Layout controls pause while capturing.
         </p>
       )}
+
       <section class="panel-card layout-grid-card" aria-labelledby="layout-grid-title">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">Visual alignment</p>
+            <p class="eyebrow">Alignment grid</p>
             <h2 id="layout-grid-title">Grid overlay</h2>
           </div>
-          <Toggle
-            checked={settings.gridEnabled}
-            disabled={disabled}
-            label="Show grid overlay"
-            onChange={(gridEnabled) => update({ gridEnabled })}
-          />
+          <div class="heading-trailing">
+            {colMetrics && colMetrics.columnWidth > 0 && (
+              <span class="count-badge">
+                {formatMeasurement(colMetrics.columnWidth)} px col
+              </span>
+            )}
+            <Toggle
+              checked={settings.gridEnabled}
+              disabled={disabled}
+              label="Show grid overlay"
+              onChange={(gridEnabled) => update({ gridEnabled })}
+            />
+          </div>
         </div>
-        <p class="layout-description">
-          Check columns, spacing, and rhythm directly on the page.
-        </p>
+
         <fieldset class="layout-presets">
           <legend class="sr-only">Grid presets</legend>
-          <button type="button" disabled={disabled} onClick={() => preset("columns")}>
-            12 columns
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              preset("columns", { columns: 12, gutter: 24, margin: 24, maxWidth: 1200 })
+            }
+          >
+            12 col
           </button>
-          <button type="button" disabled={disabled} onClick={() => preset("square", 8)}>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              preset("columns", { columns: 4, gutter: 16, margin: 16, maxWidth: 0 })
+            }
+          >
+            4 col
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => preset("square", { spacing: 8 })}
+          >
             8 px grid
           </button>
-          <button type="button" disabled={disabled} onClick={() => preset("baseline", 4)}>
-            4 px baseline
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => preset("baseline", { spacing: 4 })}
+          >
+            4 px base
           </button>
         </fieldset>
+
         <fieldset class="layout-style-fieldset" disabled={disabled}>
           <legend class="field-label">Grid style</legend>
           <div class="layout-segmented">
@@ -419,6 +616,7 @@ export function OverlayTools({
             ))}
           </div>
         </fieldset>
+
         {settings.gridType === "columns" ? (
           <div class="layout-fields">
             <NumberField
@@ -447,7 +645,7 @@ export function OverlayTools({
               onChange={(margin) => update({ margin })}
             />
             <NumberField
-              label="Max width · 0 = fluid"
+              label="Max width (0 = fluid)"
               value={settings.maxWidth}
               min={0}
               max={3840}
@@ -465,16 +663,34 @@ export function OverlayTools({
             onChange={(spacing) => update({ spacing })}
           />
         )}
+
         <div class="layout-appearance">
-          <label class="field-label layout-color-field">
-            <span>Color</span>
-            <input
-              type="color"
-              value={settings.color}
-              disabled={disabled}
-              onInput={(event) => update({ color: event.currentTarget.value })}
-            />
-          </label>
+          <div class="layout-color-group">
+            <span class="field-label-text">Color</span>
+            <div class="swatch-row">
+              {GRID_SWATCHES.map((swatch) => (
+                <button
+                  key={swatch.color}
+                  type="button"
+                  class={`color-swatch${settings.color.toLowerCase() === swatch.color ? " is-active" : ""}`}
+                  style={{ "--swatch": swatch.color }}
+                  disabled={disabled}
+                  aria-label={`Grid color ${swatch.name}`}
+                  aria-pressed={settings.color.toLowerCase() === swatch.color}
+                  onClick={() => update({ color: swatch.color })}
+                />
+              ))}
+              <label class="color-custom" aria-label="Custom grid color">
+                <input
+                  type="color"
+                  value={settings.color}
+                  disabled={disabled}
+                  onInput={(event) => update({ color: event.currentTarget.value })}
+                />
+              </label>
+            </div>
+          </div>
+
           <label class="field-label layout-opacity">
             <span>
               Opacity <strong>{Math.round(settings.opacity * 100)}%</strong>
@@ -494,24 +710,51 @@ export function OverlayTools({
         </div>
       </section>
 
-      <section class="panel-card layout-ruler-card" aria-labelledby="layout-rulers-title">
-        <div>
-          <h2 id="layout-rulers-title">Page rulers</h2>
-          <p class="layout-description">CSS pixels, anchored to the document.</p>
+      <section class="panel-card layout-guides-card" aria-label="Page guides">
+        <div class="guide-toggle-row">
+          <div>
+            <h2 id="layout-rulers-title">Page rulers</h2>
+            <p class="layout-description">
+              Document-anchored CSS pixels with cursor tracking.
+            </p>
+          </div>
+          <Toggle
+            checked={settings.rulers}
+            disabled={disabled}
+            label="Show page rulers"
+            onChange={(rulers) => update({ rulers })}
+          />
         </div>
-        <Toggle
-          checked={settings.rulers}
-          disabled={disabled}
-          label="Show page rulers"
-          onChange={(rulers) => update({ rulers })}
-        />
+        <div class="guide-toggle-row">
+          <div>
+            <h2>Overflow highlight</h2>
+            <p class="layout-description">
+              {settings.highlightOverflow
+                ? overflowCount > 0
+                  ? `${overflowCount} overflowing ${overflowCount === 1 ? "element" : "elements"} outlined.`
+                  : "No elements exceed the layout viewport."
+                : "Outline elements extending past the viewport edge."}
+            </p>
+          </div>
+          <Toggle
+            checked={settings.highlightOverflow}
+            disabled={disabled}
+            label="Highlight horizontal overflow"
+            onChange={(nextOverflow) => update({ highlightOverflow: nextOverflow })}
+          />
+        </div>
       </section>
 
       <section class="panel-card layout-picker-card" aria-labelledby="layout-picker-title">
-        <p class="eyebrow">Element inspector</p>
-        <h2 id="layout-picker-title">Understand the spacing</h2>
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Box model & contrast</p>
+            <h2 id="layout-picker-title">Element inspector</h2>
+          </div>
+        </div>
         <p class="layout-description">
-          Point to an element for its bounds and computed spacing. Click to lock it.
+          Hover any element for box model, typography, and WCAG contrast. Click to lock and
+          measure distances to neighboring elements.
         </p>
         <button
           class={`button ${settings.inspect ? "button--secondary" : "button--primary"}`}
@@ -522,55 +765,51 @@ export function OverlayTools({
             update({ inspect: !settings.inspect });
             statusRef.current?.(
               settings.inspect
-                ? "Element picker stopped."
-                : "Move your pointer onto the page. Click an element to lock its measurements. Escape exits the picker.",
+                ? "Element inspector stopped."
+                : "Hover an element to inspect, click to lock. Press Esc to exit.",
             );
           }}
         >
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5zM11 8h2v3h3v2h-3v3h-2v-3H8v-2h3z" />
-          </svg>
+          <Icon name="target" />
           {settings.inspect ? "Stop inspecting" : "Pick an element"}
         </button>
         <p class="layout-hint">
-          Esc exits the picker. Esc again clears the grid and rulers.
+          Esc exits picking. Esc again clears active grids, rulers, and highlights.
         </p>
       </section>
+
       {measurement && (
         <MeasurementCard
           measurement={measurement}
           disabled={disabled}
           onCopy={() => void copy()}
+          onCapture={
+            measurement.locked && onCaptureElement
+              ? () => onCaptureElement(measurement)
+              : undefined
+          }
           onResume={resume}
         />
       )}
+
       {error && (
         <div class="inline-error" role="alert">
           <p>{error}</p>
-          {enabled && !connected && (
-            <button
-              class="button button--secondary"
-              type="button"
-              onClick={() => setRetry((value) => value + 1)}
-            >
-              Reconnect tools
-            </button>
-          )}
         </div>
       )}
+
       {!enabled && (
         <p class="layout-hint">
-          Open PixelParity from the toolbar on the page you want to inspect.
+          Click PixelParity in the toolbar on a standard webpage to enable layout tools.
         </p>
       )}
+
       <div class="layout-footer">
-        <span>Temporary overlays. No page content saved.</span>
+        <span>Session-only overlays. No page data stored.</span>
         <button
           class="button button--quiet"
           type="button"
-          disabled={
-            disabled || (!settings.gridEnabled && !settings.rulers && !settings.inspect)
-          }
+          disabled={disabled || !hasAnyActive}
           onClick={clear}
         >
           Clear all

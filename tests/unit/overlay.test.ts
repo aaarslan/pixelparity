@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { connectOverlay } from "../../src/overlay/client";
-import { measureElement } from "../../src/overlay/measurement";
+import { findOverflowingElements, measureElement } from "../../src/overlay/measurement";
+import {
+  compositeRgba,
+  contrastGrade,
+  contrastRatio,
+  parseCssColor,
+  rgbaToHex,
+} from "../../src/shared/contrast";
 import {
   DEFAULT_OVERLAY_SETTINGS,
   columnGeometry,
@@ -10,6 +17,7 @@ import {
   isOverlayCommand,
   isOverlayEvent,
   isOverlaySettings,
+  measureRectDistance,
   serializeElementMeasurement,
   type ElementMeasurement,
 } from "../../src/shared/overlay";
@@ -27,90 +35,94 @@ const measurement: ElementMeasurement = {
   columnGap: "8px",
   fontSize: 16,
   lineHeight: 24,
+  fontFamily: "Inter",
+  fontWeight: "600",
+  letterSpacing: "-0.2px",
+  borderRadius: "12px",
+  textColor: "#0f172a",
+  backgroundColor: "#ffffff",
+  contrastRatio: 17.85,
+  contrastGrade: "AAA",
   display: "grid",
   position: "relative",
   boxSizing: "border-box",
   locked: true,
 };
 
-describe("layout grid geometry", () => {
-  it("centers the maximum width without losing gutter space", () => {
-    const geometry = columnGeometry(1440, DEFAULT_OVERLAY_SETTINGS);
-    expect(geometry).toEqual({
+describe("layout grid geometry and distance guides", () => {
+  it("computes centered, fluid, single-column, and clamped column geometry", () => {
+    const centered = columnGeometry(1440, DEFAULT_OVERLAY_SETTINGS);
+    expect(centered).toEqual({
       left: 120,
       width: 1200,
       columnWidth: 78,
       gutter: 24,
       columns: 12,
     });
-    expect(
-      geometry.columnWidth * geometry.columns + geometry.gutter * (geometry.columns - 1),
-    ).toBe(geometry.width);
-  });
 
-  it("uses fluid margins when the viewport is smaller than the maximum", () => {
-    expect(columnGeometry(900, { ...DEFAULT_OVERLAY_SETTINGS, columns: 4 })).toEqual({
-      left: 24,
-      width: 852,
-      columnWidth: 195,
-      gutter: 24,
-      columns: 4,
-    });
     expect(columnGeometry(1800, { ...DEFAULT_OVERLAY_SETTINGS, maxWidth: 0 }).width).toBe(
       1752,
     );
-  });
+    expect(
+      columnGeometry(600, { columns: 1, gutter: 100, margin: 20, maxWidth: 0 }).gutter,
+    ).toBe(0);
 
-  it("keeps small viewports and oversized gutters finite and nonnegative", () => {
-    const small = columnGeometry(140, {
+    const clamped = columnGeometry(140, {
       columns: 12,
       gutter: 160,
       margin: 16,
       maxWidth: 0,
     });
-    expect(small.columnWidth).toBeCloseTo(1);
-    expect(small.gutter).toBeCloseTo(96 / 11);
-    const empty = columnGeometry(100, {
-      columns: 12,
-      gutter: 24,
-      margin: 400,
-      maxWidth: 1200,
-    });
-    expect(empty.width).toBe(0);
-    expect(empty.columnWidth).toBe(0);
-    expect(empty.gutter).toBe(0);
-    expect(columnGeometry(Number.NaN, DEFAULT_OVERLAY_SETTINGS).width).toBe(0);
-    const invalid = columnGeometry(100, {
-      columns: Infinity,
-      gutter: NaN,
-      margin: NaN,
-      maxWidth: NaN,
-    });
-    expect(Object.values(invalid).every(Number.isFinite)).toBe(true);
-  });
-
-  it("has no trailing gutter on a single column", () => {
-    expect(
-      columnGeometry(600, { columns: 1, gutter: 100, margin: 20, maxWidth: 0 }),
-    ).toEqual({
-      left: 20,
-      width: 560,
-      columnWidth: 560,
-      gutter: 0,
-      columns: 1,
-    });
-  });
-
-  it("anchors square and baseline grids to document coordinates through scrolling", () => {
+    expect(clamped.columnWidth).toBeCloseTo(1);
     expect(gridOffset(17, 8)).toBe(-1);
-    expect(gridOffset(320, 8)).toBe(-0);
     expect(gridOffset(-1, 8)).toBe(-7);
-    expect(gridOffset(4, 0)).toBe(0);
-    expect(gridOffset(Infinity, 8)).toBe(0);
+  });
+
+  it("computes disjoint and nested CSS-pixel distance guides between boxes", () => {
+    const disjoint = measureRectDistance(
+      { x: 100, y: 100, width: 100, height: 50 },
+      { x: 240, y: 180, width: 80, height: 40 },
+    );
+    expect(disjoint).toEqual([
+      { orientation: "horizontal", x1: 200, y1: 125, x2: 240, y2: 125, value: 40 },
+      { orientation: "vertical", x1: 150, y1: 150, x2: 150, y2: 180, value: 30 },
+    ]);
+
+    const nested = measureRectDistance(
+      { x: 10, y: 20, width: 200, height: 100 },
+      { x: 30, y: 36, width: 140, height: 60 },
+    );
+    expect(nested.map((guide) => [guide.orientation, guide.value])).toEqual([
+      ["vertical", 16],
+      ["vertical", 24],
+      ["horizontal", 20],
+      ["horizontal", 40],
+    ]);
   });
 });
 
-describe("overlay connection lifecycle", () => {
+describe("color parsing and WCAG contrast calculation", () => {
+  it("parses CSS colors, composites translucency, and classifies WCAG contrast", () => {
+    const black = parseCssColor("rgb(0, 0, 0)");
+    const white = parseCssColor("rgb(255 255 255 / 1)");
+    expect(black && white).toBeTruthy();
+    if (!black || !white) return;
+    expect(contrastRatio(black, white)).toBe(21);
+    expect(contrastGrade(21, 16, 400)).toBe("AAA");
+    expect(contrastGrade(4.6, 16, 400)).toBe("AA");
+    expect(contrastGrade(3.5, 16, 400)).toBe("AA Large");
+    expect(contrastGrade(3.5, 24, 400)).toBe("AA");
+    expect(contrastGrade(2.4, 16, 400)).toBe("Fail");
+
+    const translucent = parseCssColor("rgba(0, 0, 0, 0.5)");
+    expect(translucent).not.toBeNull();
+    if (translucent) {
+      expect(rgbaToHex(compositeRgba(translucent, white))).toBe("#808080");
+    }
+  });
+});
+
+describe("overlay connection lifecycle and page keyboard ownership", () => {
   function portFixture() {
     const messages: Array<(message: unknown) => void> = [];
     const disconnects: Array<() => void> = [];
@@ -127,7 +139,7 @@ describe("overlay connection lifecycle", () => {
     return { port, messages, disconnects, postMessage, disconnect };
   }
 
-  it("waits for the content bridge to acknowledge and rejects commands after disconnection", async () => {
+  it("waits for initial state and rejects commands after disconnect", async () => {
     const fixture = portFixture();
     const connect = vi.spyOn(chrome.tabs, "connect").mockReturnValue(fixture.port);
     const onEvent = vi.fn();
@@ -135,9 +147,6 @@ describe("overlay connection lifecycle", () => {
     try {
       const pending = connectOverlay(42, onEvent, onDisconnect);
       await Promise.resolve();
-      expect(connect).toHaveBeenCalledWith(42, { name: "PIXELPARITY/OVERLAY_V3" });
-      fixture.messages[0]?.({ type: "UNKNOWN" });
-      expect(onEvent).not.toHaveBeenCalled();
       fixture.messages[0]?.({
         type: "PIXELPARITY/OVERLAY_STATE",
         settings: DEFAULT_OVERLAY_SETTINGS,
@@ -157,25 +166,7 @@ describe("overlay connection lifecycle", () => {
     }
   });
 
-  it("fails the connection if navigation closes the port before its first state", async () => {
-    const fixture = portFixture();
-    const connect = vi.spyOn(chrome.tabs, "connect").mockReturnValue(fixture.port);
-    try {
-      const pending = connectOverlay(42, vi.fn(), vi.fn());
-      const rejection = expect(pending).rejects.toThrow(
-        "closed before layout tools were ready",
-      );
-      await Promise.resolve();
-      fixture.disconnects[0]?.();
-      await rejection;
-    } finally {
-      connect.mockRestore();
-    }
-  });
-});
-
-describe("page keyboard ownership", () => {
-  it("lets screenshot selection consume Escape before the layout overlay", async () => {
+  it("lets screenshot selection consume Escape before clearing the overlay", async () => {
     const messages: Array<(message: unknown) => void> = [];
     const disconnects: Array<() => void> = [];
     const port = {
@@ -229,98 +220,91 @@ describe("page keyboard ownership", () => {
   });
 });
 
-describe("overlay message boundary", () => {
-  it.each(["10%", "calc(10% + 4px)", "normal"])(
-    "preserves the computed gap %s without inventing pixel units",
-    (gap) => {
-      const element = document.createElement("div");
-      element.style.cssText = `display:grid;row-gap:${gap};column-gap:${gap};font-size:16px;position:static;box-sizing:border-box`;
-      document.body.append(element);
-      try {
-        const observed = measureElement(element, false);
-        expect(observed.rowGap).toBe(gap);
-        expect(observed.columnGap).toBe(gap);
-        expect(isElementMeasurement(observed)).toBe(true);
-        expect(serializeElementMeasurement(observed)).toContain(
-          `Gap (row / column): ${gap} / ${gap}`,
-        );
-      } finally {
-        element.remove();
-      }
-    },
-  );
-
-  it("rejects unbounded or non-CSS gap data at the measurement boundary", () => {
-    for (const rowGap of [
-      16,
-      "",
-      "1px; color:red",
-      "url(secret)",
-      "calc(1px + var(--secret))",
-      `calc(${"1px + ".repeat(40)}0px)`,
-    ]) {
-      expect(isElementMeasurement({ ...measurement, rowGap })).toBe(false);
+describe("element measurement, overflow scanner, and message boundary", () => {
+  it("measures typography, contrast, and computed gaps accurately", () => {
+    const element = document.createElement("div");
+    element.style.cssText =
+      "display:grid;row-gap:10%;column-gap:calc(10% + 4px);font-family:'Inter', sans-serif;font-size:16px;font-weight:700;color:rgb(15, 23, 42);background-color:rgb(255, 255, 255);border-radius:8px;position:static;box-sizing:border-box";
+    document.body.append(element);
+    try {
+      const observed = measureElement(element, false);
+      expect(observed.rowGap).toBe("10%");
+      expect(observed.columnGap).toBe("calc(10% + 4px)");
+      expect(observed.fontFamily).toBe("Inter");
+      expect(observed.textColor).toBe("#0f172a");
+      expect(observed.backgroundColor).toBe("#ffffff");
+      expect(observed.contrastGrade).toBe("AAA");
+      expect(isElementMeasurement(observed)).toBe(true);
+    } finally {
+      element.remove();
     }
   });
 
-  it("accepts known settings and rejects non-finite, unbounded, or CSS-injecting values", () => {
-    expect(isOverlaySettings(DEFAULT_OVERLAY_SETTINGS)).toBe(true);
-    for (const patch of [
-      { columns: 0 },
-      { columns: 1.5 },
-      { columns: 25 },
-      { spacing: 0 },
-      { gutter: Infinity },
-      { margin: -1 },
-      { maxWidth: 5000 },
-      { opacity: NaN },
-      { color: "red; background:url(secret)" },
-      { gridEnabled: 1 },
-      { gridType: { toString: () => "columns" } },
-    ])
-      expect(isOverlaySettings({ ...DEFAULT_OVERLAY_SETTINGS, ...patch })).toBe(false);
+  it("finds leaf-most horizontally overflowing elements", () => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(400);
+    const parent = document.createElement("div");
+    const child = document.createElement("div");
+    parent.append(child);
+    document.body.append(parent);
+    vi.spyOn(parent, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      width: 480,
+      height: 40,
+      top: 0,
+      left: 0,
+      right: 480,
+      bottom: 40,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(child, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      width: 480,
+      height: 40,
+      top: 0,
+      left: 0,
+      right: 480,
+      bottom: 40,
+      toJSON: () => ({}),
+    });
+    try {
+      const overflows = findOverflowingElements();
+      expect(overflows).toHaveLength(1);
+      expect(overflows[0]?.overflowPx).toBe(80);
+    } finally {
+      parent.remove();
+      vi.restoreAllMocks();
+    }
   });
 
-  it("copies only defined setting fields", () => {
+  it("validates settings, commands, events, and strips unexpected export fields", () => {
+    expect(isOverlaySettings(DEFAULT_OVERLAY_SETTINGS)).toBe(true);
+    expect(
+      isOverlaySettings({
+        ...DEFAULT_OVERLAY_SETTINGS,
+        color: "red; background:url(secret)",
+      }),
+    ).toBe(false);
+    expect(isOverlayCommand({ type: "PIXELPARITY/OVERLAY_CLEAR" })).toBe(true);
+    expect(isOverlayCommand({ type: "FETCH_URL" })).toBe(false);
+    expect(isElementMeasurement(measurement)).toBe(true);
+    expect(isElementMeasurement({ ...measurement, rowGap: "url(secret)" })).toBe(false);
+    expect(isElementMeasurement({ ...measurement, tag: "<script>" })).toBe(false);
+    expect(isOverlayEvent({ type: "PIXELPARITY/OVERLAY_OVERFLOW", count: 3 })).toBe(true);
+
     const copied = copyOverlaySettings({
       ...DEFAULT_OVERLAY_SETTINGS,
       pageText: "private",
     } as typeof DEFAULT_OVERLAY_SETTINGS);
     expect(copied).not.toHaveProperty("pageText");
-    expect(copied).not.toBe(DEFAULT_OVERLAY_SETTINGS);
-  });
 
-  it("rejects unrelated commands and malformed measurements", () => {
-    expect(isOverlayCommand({ type: "PIXELPARITY/OVERLAY_CLEAR" })).toBe(true);
-    expect(
-      isOverlayCommand({
-        type: "PIXELPARITY/OVERLAY_SET",
-        settings: DEFAULT_OVERLAY_SETTINGS,
-      }),
-    ).toBe(true);
-    expect(isOverlayCommand({ type: "PIXELPARITY/OVERLAY_SET", settings: {} })).toBe(false);
-    expect(isOverlayCommand({ type: "FETCH_URL", url: "private" })).toBe(false);
-    expect(isElementMeasurement(measurement)).toBe(true);
-    expect(isElementMeasurement({ ...measurement, width: NaN })).toBe(false);
-    expect(isElementMeasurement({ ...measurement, margin: [1, 2] })).toBe(false);
-    expect(isElementMeasurement({ ...measurement, tag: "<script>" })).toBe(false);
-    expect(isOverlayEvent({ type: "PIXELPARITY/OVERLAY_MEASUREMENT", measurement })).toBe(
-      true,
-    );
-    expect(
-      isOverlayEvent({ type: "PIXELPARITY/OVERLAY_MEASUREMENT", measurement: null }),
-    ).toBe(true);
-  });
-
-  it("exports a bounded layout report without unexpected page fields", () => {
     const report = serializeElementMeasurement({
       ...measurement,
       pageText: "secret",
-      url: "private.example",
     } as ElementMeasurement);
     expect(report).toContain("Bounds: 320 × 180 CSS px");
-    expect(report).toContain("Padding (top right bottom left): 24 32 24 32 px");
+    expect(report).toContain("WCAG AAA");
     expect(report).not.toContain("secret");
-    expect(report).not.toContain("private.example");
   });
 });

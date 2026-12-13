@@ -6,12 +6,15 @@
     "message": "PixelParity"
   },
   "extensionDescription": {
-    "message": "Inspect responsive layouts, overlay grids and rulers, measure elements, and capture screenshots. Local tools. No telemetry."
+    "message": "Inspect responsive layouts, box models, contrast, grids, rulers, and local PNG screenshots in one tab-scoped panel."
   },
   "actionTitle": {
     "message": "Inspect this tab with PixelParity"
   },
   "commandOpenDescription": {
     "message": "Open PixelParity"
+  },
+  "commandInspectorDescription": {
+    "message": "Open live side panel inspector"
   }
 }

@@ -104,19 +104,20 @@ function installCaptureBridge(): void {
         return;
       }
       handling = true;
-      void handle(value)
-        .then(reply)
-        .catch((error: unknown) => {
+      void (async () => {
+        try {
+          reply(await handle(value));
+        } catch (error: unknown) {
           reply({
             id: value.id,
             ok: false,
             error:
               error instanceof Error ? error.message : "Capture could not read this page.",
           });
-        })
-        .finally(() => {
+        } finally {
           handling = false;
-        });
+        }
+      })();
     });
     port.onDisconnect.addListener(cleanup);
   });

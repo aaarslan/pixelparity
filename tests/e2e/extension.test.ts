@@ -213,9 +213,9 @@ describe("packaged extension", () => {
     }));
     expect(popupGeometry).toEqual({
       bodyWidth: 380,
-      bodyHeight: 480,
+      bodyHeight: 510,
       shellWidth: 380,
-      shellHeight: 480,
+      shellHeight: 510,
     });
 
     const expectedViewport = await fixturePage.evaluate(() => ({
@@ -304,6 +304,15 @@ describe("packaged extension", () => {
         () => document.documentElement.scrollWidth > window.innerWidth,
       ),
     ).toBe(true);
+
+    await panel.click('.panel-nav button[data-section="inspect"]');
+    const overflowToggle = await panel.waitForSelector(".overflow-action", {
+      timeout: 5_000,
+    });
+    expect(overflowToggle).not.toBeNull();
+    await overflowToggle?.click();
+    await fixturePage.waitForSelector("[data-pixelparity-overlay]", { timeout: 5_000 });
+    await overflowToggle?.click();
 
     const originalPanelValue = await metricValue(panel, "layout-viewport");
     const otherTab = await browser.newPage();
@@ -500,11 +509,25 @@ describe("packaged extension", () => {
       expect(
         await panel.$eval("#layout-measurement-title", (element) => element.textContent),
       ).toBe("<section>");
+      expect(
+        await panel.$eval(".contrast-badge", (element) => element.textContent ?? ""),
+      ).toMatch(/\d+\.\d{2}:1 · (AAA|AA|AA Large|Fail)/);
+      expect(await panel.$(".box-model")).not.toBeNull();
       const measuredBounds = await panel.$$eval(".layout-bounds strong", (elements) =>
         elements.map((element) => Number(element.textContent)),
       );
       expect(measuredBounds[0]).toBeCloseTo(initialGeometry.width, 0);
       expect(measuredBounds[1]).toBeCloseTo(initialGeometry.height, 0);
+
+      // Hovering a sibling while locked exercises distance guides without unlocking
+      await toolsPage.mouse.move(
+        initialGeometry.x + 16,
+        Math.max(8, initialGeometry.y - 24),
+      );
+      expect(
+        await panel.$eval(".layout-measurement .eyebrow", (element) => element.textContent),
+      ).toBe("Locked element");
+
       await toolsPage.keyboard.press("Escape");
       await panel.waitForSelector(`${inspectButton}[aria-pressed="false"]`);
       expect(await toolsPage.$(overlaySelector)).not.toBeNull();

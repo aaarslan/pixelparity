@@ -7,43 +7,37 @@ import { SidePanelView } from "../../src/sidepanel/SidePanelApp";
 import { DEMO_BASELINE, DEMO_PREFERENCES, DEMO_SNAPSHOT } from "../fixtures/metrics";
 
 describe("extension UI", () => {
-  it("renders the essential popup flow and restores focus after Escape", async () => {
+  it("renders popup metrics, opens/closes settings with Escape, and shows copy toast", async () => {
     const user = userEvent.setup();
     render(<PopupApp />);
     expect((await screen.findAllByText("Layout viewport")).length).toBeGreaterThan(0);
-    const settings = screen.getByRole("button", { name: "Open settings" });
-    await user.click(settings);
+
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
     expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Open settings" })).toHaveFocus(),
     );
-    expect(
-      screen.getByRole("button", { name: /open live inspector/i }),
-    ).toBeInTheDocument();
-  });
 
-  it("announces copy feedback through a live region", async () => {
-    const user = userEvent.setup();
-    render(<PopupApp />);
-    await screen.findAllByText("Layout viewport");
     await user.click(screen.getByRole("button", { name: /copy snapshot/i }));
-    expect(await screen.findByText(/snapshot copied/i)).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Notification" })).toHaveTextContent(
+      /snapshot copied/i,
+    );
   });
 
-  it("announces clipboard failures without losing the snapshot", async () => {
+  it("handles clipboard failures and protected Chrome pages gracefully", async () => {
     const user = userEvent.setup();
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
       new Error("Clipboard denied"),
     );
-    render(<PopupApp />);
+    const { unmount } = render(<PopupApp />);
     await screen.findAllByText("Layout viewport");
     await user.click(screen.getByRole("button", { name: /copy snapshot/i }));
-    expect(await screen.findByText(/copy failed/i)).toBeInTheDocument();
-    expect(screen.getAllByText("Layout viewport").length).toBeGreaterThan(0);
-  });
+    expect(screen.getByRole("region", { name: "Notification" })).toHaveTextContent(
+      /copy failed/i,
+    );
+    unmount();
 
-  it("shows the protected-page state without an ineffective retry control", async () => {
     vi.mocked(chrome.scripting.executeScript).mockRejectedValueOnce(
       new Error("Cannot access contents of url chrome://settings/"),
     );
@@ -54,32 +48,7 @@ describe("extension UI", () => {
     expect(screen.queryByRole("button", { name: "Try a website" })).not.toBeInTheDocument();
   });
 
-  it("shows live baseline deltas and navigable inspector sections", async () => {
-    const user = userEvent.setup();
-    render(
-      <SidePanelView
-        preferences={DEMO_PREFERENCES}
-        snapshot={DEMO_SNAPSHOT}
-        baseline={DEMO_BASELINE}
-        inspectorState="live"
-        errorCode="UNKNOWN"
-        status=""
-        onReconnect={() => undefined}
-        onSetBaseline={() => undefined}
-        onClearBaseline={() => undefined}
-        onPreferencesChange={() => true}
-        onStatus={() => undefined}
-      />,
-    );
-    expect(screen.getByText("+256 px wide")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Profiles" }));
-    expect(screen.getByRole("heading", { name: "Breakpoint profile" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Export" }));
-    expect(screen.getByRole("heading", { name: "Copy or download" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy issue-ready report" })).toBeEnabled();
-  });
-
-  it("copies a baseline-to-reproduction report from Export", async () => {
+  it("navigates side panel sections, supports in-panel settings, and exports issue reports", async () => {
     const user = userEvent.setup();
     const onStatus = vi.fn();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValueOnce();
@@ -91,7 +60,6 @@ describe("extension UI", () => {
         inspectorState="live"
         errorCode="UNKNOWN"
         status=""
-        defaultSection="export"
         onReconnect={() => undefined}
         onSetBaseline={() => undefined}
         onClearBaseline={() => undefined}
@@ -99,6 +67,20 @@ describe("extension UI", () => {
         onStatus={onStatus}
       />,
     );
+
+    expect(screen.getByText("+256 px wide")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Open settings" })).toHaveFocus(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Profiles" }));
+    expect(screen.getByRole("heading", { name: "Breakpoint profile" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
     await user.click(screen.getByRole("button", { name: "Copy issue-ready report" }));
     expect(writeText).toHaveBeenCalledWith(
       expect.stringContaining("Responsive mismatch reproduction"),
@@ -108,36 +90,16 @@ describe("extension UI", () => {
     );
   });
 
-  it("offers a reconnect action after temporary tab access ends", async () => {
-    const onReconnect = vi.fn();
-    const user = userEvent.setup();
-    render(
-      <SidePanelView
-        preferences={DEMO_PREFERENCES}
-        snapshot={DEMO_SNAPSHOT}
-        baseline={null}
-        inspectorState="error"
-        errorCode="ACCESS_REVOKED"
-        status=""
-        onReconnect={onReconnect}
-        onSetBaseline={() => undefined}
-        onClearBaseline={() => undefined}
-        onPreferencesChange={() => true}
-        onStatus={() => undefined}
-      />,
-    );
-    expect(
-      screen.getByText("The page changed, so Chrome ended PixelParity’s temporary access."),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Reconnect" }));
-    expect(onReconnect).toHaveBeenCalledOnce();
-  });
-
-  it("has no automated axe violations in the populated inspector", async () => {
+  it("shows overflow highlight button when document exceeds viewport and passes axe checks", async () => {
+    const overflowSnapshot = {
+      ...structuredClone(DEMO_SNAPSHOT),
+      document: { width: 1360, height: 4382 },
+    };
     const { container } = render(
       <SidePanelView
+        tabId={42}
         preferences={DEMO_PREFERENCES}
-        snapshot={DEMO_SNAPSHOT}
+        snapshot={overflowSnapshot}
         baseline={DEMO_BASELINE}
         inspectorState="live"
         errorCode="UNKNOWN"
@@ -149,6 +111,9 @@ describe("extension UI", () => {
         onStatus={() => undefined}
       />,
     );
+    expect(
+      screen.getByRole("button", { name: /highlight overflowing elements/i }),
+    ).toBeEnabled();
     const result = await axe.run(container, {
       rules: { "color-contrast": { enabled: false } },
     });

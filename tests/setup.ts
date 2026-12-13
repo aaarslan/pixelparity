@@ -56,8 +56,16 @@ const event = { addListener: vi.fn(), removeListener: vi.fn() };
 Object.defineProperty(globalThis, "chrome", {
   configurable: true,
   value: {
-    runtime: { id: "test-extension", onMessage: event, onConnect: event },
-    storage: { sync: storageArea, local: storageArea },
+    runtime: {
+      id: "test-extension",
+      onMessage: event,
+      onConnect: event,
+      sendMessage: vi.fn(async () => undefined),
+    },
+    action: {
+      setPopup: vi.fn(async () => undefined),
+    },
+    storage: { sync: storageArea, local: storageArea, onChanged: event },
     scripting: { executeScript: vi.fn(async () => []) },
     tabs: {
       query: vi.fn(async () => [{ id: 42 }]),
@@ -74,10 +82,12 @@ Object.defineProperty(globalThis, "chrome", {
     sidePanel: {
       setOptions: vi.fn(async () => undefined),
       open: vi.fn(async () => undefined),
+      getLayout: vi.fn(async () => ({ side: "right" })),
     },
     commands: {
       getAll: vi.fn(async () => [
         { name: "_execute_action", shortcut: "Alt+Shift+V", description: "Open" },
+        { name: "open-inspector", shortcut: "Alt+Shift+I", description: "Inspector" },
       ]),
     },
   } as unknown as typeof chrome,
@@ -87,5 +97,6 @@ afterEach(() => {
   cleanup();
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-density");
+  document.documentElement.removeAttribute("data-panel-side");
   vi.clearAllMocks();
 });

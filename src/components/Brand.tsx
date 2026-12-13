@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 
-export function PixelMark({ size = 32 }: { size?: number }) {
+export function PixelMark({ size = 28 }: { size?: number }) {
   return (
     <svg
       class="brand-mark"
@@ -23,41 +23,43 @@ export function PixelMark({ size = 32 }: { size?: number }) {
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div class="brand-lockup">
-      <PixelMark size={compact ? 30 : 34} />
-      <div>
-        <span class="brand-name">PixelParity</span>
-        {!compact && <span class="brand-subtitle">Your layout toolkit</span>}
-      </div>
+      <PixelMark size={compact ? 26 : 28} />
+      <span class="brand-name">PixelParity</span>
     </div>
   );
 }
 
-export function Icon({
-  name,
-}: {
-  name:
-    | "refresh"
-    | "settings"
-    | "back"
-    | "copy"
-    | "panel"
-    | "baseline"
-    | "download"
-    | "plus"
-    | "trash"
-    | "edit"
-    | "grid"
-    | "camera"
-    | "inspect"
-    | "profiles";
-}) {
-  const paths: Record<typeof name, ComponentChildren> = {
+export type IconName =
+  | "refresh"
+  | "settings"
+  | "back"
+  | "copy"
+  | "check"
+  | "panel"
+  | "baseline"
+  | "download"
+  | "plus"
+  | "trash"
+  | "edit"
+  | "grid"
+  | "camera"
+  | "inspect"
+  | "profiles"
+  | "close"
+  | "target"
+  | "overflow"
+  | "sun"
+  | "moon";
+
+export function Icon({ name }: { name: IconName }) {
+  const paths: Record<IconName, ComponentChildren> = {
     refresh: <path d="M18 8a7 7 0 1 0 1 7h-2.1a5 5 0 1 1-.4-4.2L13 14h8V6z" />,
     settings: (
       <path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm9 4.6v-1.6l-2.2-.8a7 7 0 0 0-.7-1.7l1-2.1-1.2-1.2-2.1 1a7 7 0 0 0-1.7-.7L13.3 3h-1.6l-.8 2.3a7 7 0 0 0-1.7.7l-2.1-1-1.2 1.2 1 2.1a7 7 0 0 0-.7 1.7l-2.2.8v1.6l2.2.8a7 7 0 0 0 .7 1.7l-1 2.1 1.2 1.2 2.1-1a7 7 0 0 0 1.7.7l.8 2.3h1.6l.8-2.3a7 7 0 0 0 1.7-.7l2.1 1 1.2-1.2-1-2.1a7 7 0 0 0 .7-1.7z" />
     ),
     back: <path d="m14.7 5.3-1.4-1.4L5.2 12l8.1 8.1 1.4-1.4L9 13h10v-2H9z" />,
     copy: <path d="M8 8h11v12H8zM5 4h11v2H7v10H5z" />,
+    check: <path d="m9.5 16.6-4.2-4.2 1.4-1.4 2.8 2.8 7.8-7.8 1.4 1.4z" />,
     panel: <path d="M3 4h18v16H3zm2 2v12h9V6zm11 0v12h3V6z" />,
     baseline: (
       <path d="M4 18h16v2H4zm1-3 4-5 3 3 4-7 3 9h-2l-1.5-4.5-3 5-3.3-3.1L7.5 15z" />
@@ -78,6 +80,19 @@ export function Icon({
     profiles: (
       <path d="M4 5h16v2H4zm0 6h16v2H4zm0 6h16v2H4zM7 3h2v6H7zm8 6h2v6h-2zm-6 6h2v6H9z" />
     ),
+    close: (
+      <path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7 4.3 4.3l6.3 6.3 6.3-6.3z" />
+    ),
+    target: (
+      <path d="M3 3h7v2H5v5H3zm11 0h7v7h-2V5h-5zM3 14h2v5h5v2H3zm16 0h2v7h-7v-2h5zM11 8h2v3h3v2h-3v3h-2v-3H8v-2h3z" />
+    ),
+    overflow: (
+      <path d="M3 5h2v14H3zm12 0h2v4h-2zm0 10h2v4h-2zm-2-4H7v2h6v3l4-4-4-4zm6-6h2v14h-2z" />
+    ),
+    sun: (
+      <path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm-1-5h2v3h-2zm0 17h2v3h-2zM2 11h3v2H2zm17 0h3v2h-3zM4.9 6.3l1.4-1.4 2.1 2.1-1.4 1.4zm10.7 10.7 1.4-1.4 2.1 2.1-1.4 1.4zm2.1-12.1 1.4 1.4-2.1 2.1-1.4-1.4zM6.3 19.1l-1.4-1.4 2.1-2.1 1.4 1.4z" />
+    ),
+    moon: <path d="M12.4 3a9 9 0 1 0 8.6 11.7A7 7 0 0 1 12.4 3z" />,
   };
   return (
     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">

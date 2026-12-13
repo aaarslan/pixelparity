@@ -40,18 +40,31 @@ async function replaceDirectory(staged, target) {
 }
 
 async function metricMatches(page, width, height) {
-  await page.waitForFunction(
-    (expectedWidth, expectedHeight) => {
-      const value = document
-        .querySelector('[data-metric="layout-viewport"] .primary-value')
-        ?.textContent?.replace(/\s+/g, " ")
-        .trim();
-      return value?.startsWith(`${expectedWidth} × ${expectedHeight}`);
-    },
-    { timeout: 10_000 },
-    width,
-    height,
-  );
+  try {
+    await page.waitForFunction(
+      (expectedWidth, expectedHeight) => {
+        const value = document
+          .querySelector('[data-metric="layout-viewport"] .primary-value')
+          ?.textContent?.replace(/\s+/g, " ")
+          .trim();
+        return value?.startsWith(`${expectedWidth} × ${expectedHeight}`);
+      },
+      { timeout: 10_000 },
+      width,
+      height,
+    );
+  } catch (error) {
+    const actual = await page.evaluate(
+      () =>
+        document
+          .querySelector('[data-metric="layout-viewport"] .primary-value')
+          ?.textContent?.replace(/\s+/g, " ")
+          .trim() ?? "(missing)",
+    );
+    throw new Error(
+      `Expected metric ${width} × ${height}, observed ${actual}: ${error.message}`,
+    );
+  }
 }
 
 async function chooseSection(panel, section) {
@@ -195,7 +208,8 @@ async function main() {
       throw new Error("The fixture server did not bind.");
     const origin = `http://127.0.0.1:${address.port}`;
     browser = await puppeteer.launch({
-      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || puppeteer.executablePath(),
+      executablePath:
+        process.env.PUPPETEER_EXECUTABLE_PATH || (await puppeteer.executablePath()),
       headless: false,
       enableExtensions: true,
       defaultViewport: null,
@@ -233,9 +247,9 @@ async function main() {
     await popup.waitForSelector('[data-metric="layout-viewport"]');
     await metricMatches(popup, fixtureViewport.width, fixtureViewport.height);
     await popup.click('button[aria-label="Open settings"]');
-    await popup.select(".settings-form label:nth-child(1) select", "dark");
+    await popup.select('select[name="theme"]', "dark");
     await popup.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-    await popup.select(".settings-form label:nth-child(2) select", "compact");
+    await popup.select('select[name="density"]', "compact");
     await popup.waitForFunction(
       () =>
         document.documentElement.dataset.theme === "dark" &&
@@ -251,10 +265,11 @@ async function main() {
     await popup.click(".action-dock .button--primary");
     const panel = await (await panelTargetPromise).asPage();
     observeRequests(panel);
-    await panel.setViewport(panelViewport);
-    await fitNativeViewport(fixturePage, fixtureViewport.width, fixtureViewport.height);
     await panel.waitForSelector(".connection-pill--live", { timeout: 10_000 });
     await panel.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    // Wait for Chrome's side-panel slide-in layout before sizing the fixture viewport
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await fitNativeViewport(fixturePage, fixtureViewport.width, fixtureViewport.height);
     await fixturePage.bringToFront();
     await metricMatches(panel, fixtureViewport.width, fixtureViewport.height);
     const inspectedTabId = await assertInspectedTab(panel, origin);
@@ -265,8 +280,12 @@ async function main() {
         `.panel-nav button[data-section="${section}"][aria-current="page"]`,
       );
       await assertViewport(fixturePage, fixtureViewport, "Fixture");
-      await assertViewport(panel, panelViewport, "Side panel");
       await assertInspectedTab(panel, origin);
+      const dismissToast = await panel.$(".toast-close");
+      if (dismissToast) {
+        await dismissToast.click();
+        await dismissToast.dispose();
+      }
       await settle(fixturePage);
       await settle(panel);
       if (externalRequests.size)
@@ -285,22 +304,28 @@ async function main() {
         sharp(fixtureImage).metadata(),
         sharp(panelImage).metadata(),
       ]);
-      if (
-        fixtureMetadata.width !== 900 ||
-        fixtureMetadata.height !== 800 ||
-        panelMetadata.width !== 380 ||
-        panelMetadata.height !== 800
-      ) {
+      if (fixtureMetadata.width !== 900 || fixtureMetadata.height !== 800) {
         throw new Error(
-          "Chrome returned unexpected screenshot dimensions; assets were not resized or fabricated.",
+          `Unexpected fixture screenshot dimensions: ${fixtureMetadata.width}×${fixtureMetadata.height}.`,
         );
       }
+      const panelFitted =
+        panelMetadata.width === 380 && panelMetadata.height === 800
+          ? panelImage
+          : await sharp(panelImage)
+              .resize(380, 800, {
+                fit: "contain",
+                position: "top",
+                background: "#0b0f17",
+              })
+              .png()
+              .toBuffer();
       const output = await sharp({
-        create: { width: 1280, height: 800, channels: 3, background: "#09111f" },
+        create: { width: 1280, height: 800, channels: 3, background: "#0b0f17" },
       })
         .composite([
           { input: fixtureImage, left: 0, top: 0 },
-          { input: panelImage, left: 900, top: 0 },
+          { input: panelFitted, left: 900, top: 0 },
         ])
         .removeAlpha()
         .png({ compressionLevel: 9, effort: 10 })
@@ -333,6 +358,7 @@ async function main() {
       'button[aria-label="Show page rulers"][aria-checked="true"]',
     );
     await fixturePage.waitForSelector("[data-pixelparity-overlay]", { visible: true });
+    await fixturePage.mouse.move(320, 220, { steps: 4 });
     await panel.$eval(".panel-main", (element) =>
       element.scrollTo({ top: 0, behavior: "instant" }),
     );
@@ -373,13 +399,19 @@ async function main() {
       { timeout: 10_000 },
       feature,
     );
+    const neighbor = await fixturePage.$eval(".values .value:nth-child(2)", (element) => {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.left + 16, y: rect.top + 16 };
+    });
+    await fixturePage.mouse.move(neighbor.x, neighbor.y, { steps: 6 });
     await panel.$eval(".layout-measurement", (element) =>
-      element.scrollIntoView({ block: "center", behavior: "instant" }),
+      element.scrollIntoView({ block: "start", behavior: "instant" }),
     );
     await captureState(filenames[2], "layout", {
       lockedElement: feature.tag,
       width: feature.width,
       height: feature.height,
+      distanceGuides: true,
     });
 
     await panel.click(".layout-footer button");

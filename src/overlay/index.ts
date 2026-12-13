@@ -4,21 +4,26 @@ import {
   copyOverlaySettings,
   isElementMeasurement,
   isOverlayCommand,
+  measureRectDistance,
+  type DistanceGuide,
   type ElementMeasurement,
   type OverlayEvent,
   type OverlaySettings,
+  type RectBox,
 } from "../shared/overlay";
-import { measureElement } from "./measurement";
+import { findOverflowingElements, measureElement } from "./measurement";
 import { OverlayRenderer } from "./renderer";
 
 class OverlaySession {
   private settings: OverlaySettings = { ...DEFAULT_OVERLAY_SETTINGS };
   private renderer: OverlayRenderer | null = null;
   private selected: Element | null = null;
+  private compared: Element | null = null;
   private locked = false;
   private frame: number | null = null;
   private destroyed = false;
   private lastMeasurement = "";
+  private lastOverflowCount = -1;
   private pointer: { x: number; y: number } | null = null;
   private readonly events = new AbortController();
   private readonly observer = new ResizeObserver(() => this.schedule());
@@ -27,6 +32,7 @@ class OverlaySession {
     const options = { passive: true, signal: this.events.signal };
     window.addEventListener("resize", this.schedule, options);
     window.addEventListener("scroll", this.schedule, { ...options, capture: true });
+    window.addEventListener("pointermove", this.onGlobalPointerMove, options);
     window.visualViewport?.addEventListener("resize", this.schedule, options);
     window.visualViewport?.addEventListener("scroll", this.schedule, options);
     window.addEventListener("pagehide", this.destroy, { signal: this.events.signal });
@@ -50,6 +56,7 @@ class OverlaySession {
           gridEnabled: false,
           rulers: false,
           inspect: false,
+          highlightOverflow: false,
         };
         this.clearSelection();
       }
@@ -69,9 +76,19 @@ class OverlaySession {
     this.renderer?.destroy();
     this.renderer = null;
     this.selected = null;
+    this.compared = null;
     this.pointer = null;
     this.port.disconnect();
   };
+
+  private hasActiveVisuals(): boolean {
+    return (
+      this.settings.gridEnabled ||
+      this.settings.rulers ||
+      this.settings.inspect ||
+      this.settings.highlightOverflow
+    );
+  }
 
   private post(event: OverlayEvent): void {
     if (this.destroyed) return;
@@ -91,6 +108,7 @@ class OverlaySession {
 
   private clearSelection(): void {
     this.selected = null;
+    this.compared = null;
     this.pointer = null;
     this.locked = false;
     this.lastMeasurement = "";
@@ -98,13 +116,15 @@ class OverlaySession {
     this.post({ type: "PIXELPARITY/OVERLAY_MEASUREMENT", measurement: null });
   }
 
+  private readonly onGlobalPointerMove = (event: PointerEvent): void => {
+    if (!this.settings.rulers && !this.settings.inspect) return;
+    this.pointer = { x: event.clientX, y: event.clientY };
+    this.schedule();
+  };
+
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (document.querySelector("[data-pixelparity-capture]")) return;
-    if (
-      event.key !== "Escape" ||
-      (!this.settings.inspect && !this.settings.gridEnabled && !this.settings.rulers)
-    )
-      return;
+    if (event.key !== "Escape" || !this.hasActiveVisuals()) return;
     event.preventDefault();
     event.stopPropagation();
     if (this.settings.inspect) {
@@ -113,13 +133,14 @@ class OverlaySession {
     } else {
       this.settings.gridEnabled = false;
       this.settings.rulers = false;
+      this.settings.highlightOverflow = false;
     }
     this.sendState();
     this.render();
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (!this.settings.inspect || this.locked) return;
+    if (!this.settings.inspect) return;
     this.pointer = { x: event.clientX, y: event.clientY };
     this.schedule();
   };
@@ -130,39 +151,43 @@ class OverlaySession {
     event.stopPropagation();
     this.pointer = { x: event.clientX, y: event.clientY };
     this.locked = false;
+    this.compared = null;
     this.selectAtPointer();
     this.locked = true;
     this.render();
   };
 
   private selectAtPointer(): void {
-    if (!this.renderer || !this.pointer || this.locked) return;
-    const selected = this.renderer.elementAt(this.pointer.x, this.pointer.y);
-    if (selected === this.selected) return;
+    if (!this.renderer || !this.pointer) return;
+    const hit = this.renderer.elementAt(this.pointer.x, this.pointer.y);
+    if (this.locked) {
+      this.compared = hit && hit !== this.selected ? hit : null;
+      return;
+    }
+    if (hit === this.selected) return;
     this.observer.disconnect();
-    this.selected = selected;
-    if (selected) this.observer.observe(selected);
+    this.selected = hit;
+    if (hit) this.observer.observe(hit);
   }
 
   private readonly schedule = (): void => {
-    if (
-      this.destroyed ||
-      this.frame !== null ||
-      (!this.settings.gridEnabled && !this.settings.rulers && !this.settings.inspect)
-    )
-      return;
+    if (this.destroyed || this.frame !== null || !this.hasActiveVisuals()) return;
     this.frame = window.requestAnimationFrame(() => {
       this.frame = null;
-      this.selectAtPointer();
+      if (this.settings.inspect) this.selectAtPointer();
       this.render();
     });
   };
 
   private render(): void {
     if (this.destroyed) return;
-    if (!this.settings.gridEnabled && !this.settings.rulers && !this.settings.inspect) {
+    if (!this.hasActiveVisuals()) {
       this.renderer?.destroy();
       this.renderer = null;
+      if (this.lastOverflowCount !== 0) {
+        this.lastOverflowCount = 0;
+        this.post({ type: "PIXELPARITY/OVERLAY_OVERFLOW", count: 0 });
+      }
       return;
     }
     if (!this.renderer) {
@@ -174,12 +199,51 @@ class OverlaySession {
         event.stopPropagation();
       });
     }
+
     let measurement: ElementMeasurement | null = null;
     if (this.settings.inspect && this.selected?.isConnected) {
       const result = measureElement(this.selected, this.locked);
       if (isElementMeasurement(result)) measurement = result;
     }
-    this.renderer.render(this.settings, measurement);
+
+    let compareRect: RectBox | null = null;
+    let distanceGuides: DistanceGuide[] = [];
+    if (
+      measurement?.locked &&
+      this.compared?.isConnected &&
+      this.compared !== this.selected
+    ) {
+      const rect = this.compared.getBoundingClientRect();
+      compareRect = {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      };
+      distanceGuides = measureRectDistance(
+        {
+          x: measurement.x,
+          y: measurement.y,
+          width: measurement.width,
+          height: measurement.height,
+        },
+        compareRect,
+      );
+    }
+
+    const overflowBoxes = this.settings.highlightOverflow ? findOverflowingElements() : [];
+    if (overflowBoxes.length !== this.lastOverflowCount) {
+      this.lastOverflowCount = overflowBoxes.length;
+      this.post({ type: "PIXELPARITY/OVERLAY_OVERFLOW", count: overflowBoxes.length });
+    }
+
+    this.renderer.render(this.settings, measurement, {
+      pointer: this.pointer,
+      compareRect,
+      distanceGuides,
+      overflowBoxes,
+    });
+
     const serialized = JSON.stringify(measurement);
     if (serialized !== this.lastMeasurement) {
       this.lastMeasurement = serialized;

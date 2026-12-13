@@ -1,107 +1,86 @@
 # PixelParity Privacy Policy
 
-Last updated: November 10, 2026
-
-Applies to: PixelParity 3.0.0
+Last updated: December 13, 2026  
+Applies to: PixelParity 3.1.0
 
 PixelParity helps you inspect and document website layouts. It has no accounts,
 analytics, telemetry, advertising, tracking, external APIs, or developer-operated
-servers. The extension's processing happens locally on your device, after you invoke
-it for a tab.
+servers. All processing happens locally on your device after you invoke PixelParity
+for a tab.
 
-## What PixelParity processes
+## What PixelParity processes locally
 
 | Feature | Information processed locally |
 | --- | --- |
 | Viewport inspection | Layout and visual viewport dimensions, browser zoom, DPR, screen dimensions, document size, typography, and browser-exposed media capabilities |
-| Grids and rulers | Viewport/scroll coordinates and your selected guide settings |
-| Element inspection | The selected element's tag name, rectangle, and computed layout values, including margin, padding, border, gaps, font size, and line height |
-| Screenshots | Rendered website content from the viewport, selected visible region, or scrolled main document that you choose to capture |
+| Grids, rulers & overflow | Viewport/scroll coordinates, bounding rectangles of horizontally overflowing elements, and your active session guide settings |
+| Element inspection | Selected element tag name, bounding rectangle, computed box model (margin, border, padding), gaps, border radius, typography, computed foreground/background colors, local WCAG contrast ratio, and pixel distances between boxes |
+| Screenshots | Rendered website pixels from the viewport, selected region, locked element, or scrolled main document that you explicitly choose to capture |
 
 Screenshots are a form of website-content processing even though they never leave
 your device through PixelParity. They contain whatever is visibly rendered in the
 chosen capture. Full-page capture temporarily scrolls the page and may adjust
-sticky/fixed elements according to your selected option; the capture helper restores
-its changes when capture completes or stops.
+sticky/fixed elements according to your selected option; PixelParity restores all
+temporary changes when capture completes or stops.
 
-Measurement records and their text exports do not include page URLs, page titles,
-element text, form values, cookies, browsing history, or account identity. PixelParity
-does not read cookies, authentication tokens, or browser history. It uses transient
-tab/window identifiers to keep its tools attached to the page you invoked.
+Measurement records and text exports never include page URLs, page titles, element
+text, attributes, form values, cookies, browsing history, or account identity.
+PixelParity does not read cookies, authentication tokens, or browser history. It
+uses transient tab and window identifiers only to keep tools attached to the tab you
+invoked.
 
 ## What is stored and for how long
 
-**Measurements and baselines** remain in the memory of the open extension view.
-They are not written to Chrome storage. Closing the view clears its memory. Loading
-another document in the inspected tab or losing the page connection clears its current
-measurements and comparison baseline.
+- **Measurements and baselines** stay in the memory of the open extension view and
+  are never written to extension storage. Navigating to a new document, losing tab
+  access, or closing the view clears them.
+- **Overlay settings, overflow highlights, and element measurements** belong to the
+  active tool session only and are never saved or synced. Ending the session removes
+  page overlays and clears state.
+- **Screenshots** remain in the side panel's memory for preview and export. They are
+  never written to extension storage or sent to any server. Discarding, replacing, or
+  closing the panel releases the preview. Saved files and copied images remain under
+  your control.
+- **Extension preferences** are saved in `chrome.storage.sync` (restricted to trusted
+  extension contexts):
+  - Theme (`system`, `light`, or `dark`)
+  - Density (`comfortable` or `compact`)
+  - Toolbar icon behavior (`popup` or `sidepanel`)
+  - Active breakpoint profile and up to 10 custom breakpoint profiles
+  - Preferred snapshot export format
 
-**Overlay settings and element measurements** belong to the current tool session.
-They are not saved to Chrome storage or synchronized. Ending the session removes the
-page overlays and releases its state.
-
-**Screenshots** are held in the side panel's memory for preview and export. They are
-not written to extension storage or sent to any server. Discarding a preview,
-replacing it with another capture, or closing the panel releases that preview. Files
-you choose to save and images you copy to the clipboard remain under your control;
-closing PixelParity does not delete them.
-
-**Extension preferences** are saved in `chrome.storage.sync`:
-
-- System, light, or dark theme
-- Comfortable or compact density
-- Active breakpoint profile and up to 10 custom profiles
-- Preferred measurement export format
-
-Google may synchronize these preferences between signed-in browsers when Chrome Sync
-is enabled. This follows your Chrome settings and Google's services. The PixelParity
-developer does not receive the preferences or your account identity. Storage access is
-restricted to trusted extension contexts rather than injected page helpers.
-
-The migration from older PixelParity versions removes the obsolete last-metrics cache
-and old preference keys. It does not upload their contents.
+Google may synchronize those preferences between signed-in Chrome browsers according
+to your browser Sync settings. The PixelParity developer never receives your
+preferences or account identity.
 
 ## Transmission, sharing, and exports
 
-PixelParity does not send data to its developer, advertisers, analytics providers, or
-other servers. It does not sell data or use it for advertising, lending, or unrelated
-purposes. The extension makes no network requests and includes all executable code in
-its installed package. Its extension Content Security Policy blocks network
-connections with `connect-src 'none'`.
+PixelParity makes no network requests, loads no remote code, and enforces
+`connect-src 'none'` in its extension Content Security Policy. It does not sell,
+share, or transfer user data to third parties or use it for advertising or lending.
+Copy and save actions run only when you trigger them.
 
-Copy and save operations happen only when you select their controls. JSON, CSS,
-Markdown, TSV, and element-measurement exports contain the measurements described
-above. PNG exports contain the website image you requested. There is no automatic
-upload, cloud gallery, or sharing service. You decide where exported data goes next.
-
-## Why these permissions are needed
+## Permissions
 
 | Permission | Purpose |
 | --- | --- |
-| `activeTab` | Temporary, user-initiated access to inspect and capture the selected tab |
-| `scripting` | Inject packaged, isolated helpers for measurements, overlays, region selection, and capture preparation |
+| `activeTab` | Temporary, user-initiated access to inspect and capture the invoked tab |
+| `scripting` | Inject packaged, isolated page helpers for measurements, overlays, overflow highlights, and capture |
 | `storage` | Store only the extension preferences listed above |
-| `sidePanel` | Display live tools and screenshot previews beside the inspected page |
+| `sidePanel` | Display live tools and local screenshot previews beside the inspected page |
 
-PixelParity requests no permanent host access, browsing-history, identity, `tabs`,
-clipboard, downloads, or debugger permission. Chrome ends the temporary website grant
-on cross-origin navigation or when the tab closes.
+PixelParity requests no permanent host permissions, `tabs`, `history`, `identity`,
+`downloads`, `clipboard`, or `debugger` permission. Chrome revokes temporary tab
+access on cross-origin navigation or when the tab closes.
 
-PixelParity’s use of data obtained through Chrome APIs complies with the Chrome Web
-Store User Data Policy, including its Limited Use requirements.
+PixelParity's use of information received from Chrome APIs adheres to the Chrome Web
+Store User Data Policy, including the Limited Use requirements.
 
-## Your controls
+## Your controls & contact
 
-Turn off guides or end element picking in the Layout tools. Cancel an active capture
-or discard its preview. Close the panel to release its in-memory data. Change saved
-preferences through PixelParity's settings, and use Chrome's settings to control
-extension-preference synchronization. Uninstalling PixelParity removes its extension
-storage. There is no developer-held record to request or delete.
+Turn off overlays or cancel captures at any time, close the panel to clear in-memory
+data, adjust preferences in Settings, or uninstall PixelParity to remove its stored
+preferences.
 
-## Changes and contact
-
-Changes to data handling are documented in this policy alongside the corresponding
-extension release.
-
-For privacy questions, contact **arslan.abdallah@gmail.com**. For a security concern,
-follow the private reporting guidance in [SECURITY.md](SECURITY.md).
+For privacy questions, contact **arslan.abdallah@gmail.com**. For security issues,
+see [SECURITY.md](SECURITY.md).

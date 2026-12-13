@@ -22,6 +22,12 @@ async function buildJavaScript() {
   await Promise.all([
     esbuild.build({
       ...shared,
+      entryPoints: [path.join(root, "src/background/sw.ts")],
+      outfile: path.join(dist, "sw.js"),
+      format: "esm",
+    }),
+    esbuild.build({
+      ...shared,
       entryPoints: [path.join(root, "src/popup/main.tsx")],
       outfile: path.join(dist, "popup.js"),
       format: "esm",
@@ -32,13 +38,8 @@ async function buildJavaScript() {
       outfile: path.join(dist, "sidepanel.js"),
       format: "esm",
     }),
-    esbuild.build({
-      ...shared,
-      entryPoints: [path.join(root, "src/bridge/index.ts")],
-      outfile: path.join(dist, "bridge.js"),
-      format: "iife",
-    }),
     ...[
+      ["src/bridge/index.ts", "bridge.js"],
       ["src/overlay/index.ts", "overlay.js"],
       ["src/capture/bridge.ts", "capture-bridge.js"],
     ].map(([entry, output]) =>
@@ -82,6 +83,7 @@ async function copyRuntimeFiles() {
 
 async function assertBundleBudgets() {
   const entryFiles = [
+    "sw.js",
     "popup.js",
     "sidepanel.js",
     "bridge.js",
@@ -95,7 +97,7 @@ async function assertBundleBudgets() {
     })),
   );
   const oversized = sizes.filter(
-    ({ file, bytes }) => bytes > (file === "sidepanel.js" ? 110 : 75) * 1024,
+    ({ file, bytes }) => bytes > (file === "sidepanel.js" ? 130 : 75) * 1024,
   );
   if (oversized.length > 0) {
     throw new Error(

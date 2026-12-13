@@ -15,11 +15,22 @@ const INSET_PROPERTIES = [
   "inset-inline-end",
 ];
 
+const SCAN_BATCH_SIZE = 400;
+
 interface PropertyPatch {
   element: HTMLElement;
   property: string;
   value: string;
   priority: string;
+}
+
+async function yieldToMain(): Promise<void> {
+  const schedulerApi = (
+    globalThis as typeof globalThis & { scheduler?: { yield?: () => Promise<void> } }
+  ).scheduler;
+  if (typeof schedulerApi?.yield === "function") {
+    await schedulerApi.yield();
+  }
 }
 
 export class CapturePage {
@@ -92,6 +103,35 @@ export class CapturePage {
     }
   }
 
+  private async collectPositionedElements(): Promise<{
+    sticky: HTMLElement[];
+    fixed: HTMLElement[];
+  }> {
+    const sticky: HTMLElement[] = [];
+    const fixed: HTMLElement[] = [];
+    const elements = Array.from(document.querySelectorAll<HTMLElement>("body *"));
+    for (let index = 0; index < elements.length; index += 1) {
+      const element = elements[index];
+      if (
+        !(element instanceof HTMLElement) ||
+        element.closest("[data-pixelparity-overlay],[data-pixelparity-capture]")
+      ) {
+        continue;
+      }
+      const position = getComputedStyle(element).position;
+      if (position === "sticky") {
+        sticky.push(element);
+      } else if (position === "fixed") {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= innerWidth * 0.8 || rect.height <= innerHeight * 0.8) {
+          fixed.push(element);
+        }
+      }
+      if ((index + 1) % SCAN_BATCH_SIZE === 0) await yieldToMain();
+    }
+    return { sticky, fixed };
+  }
+
   async prepare(options: CaptureOptions): Promise<CapturePageState> {
     if (this.prepared) throw new Error("A capture is already in progress in this page.");
     this.prepared = true;
@@ -112,29 +152,22 @@ export class CapturePage {
         );
       }
       this.scrollPrepared = true;
+      // Separate DOM reads from style writes to avoid layout thrashing on large pages.
+      const positioned = options.hideFixed
+        ? await this.collectPositionedElements()
+        : { sticky: [], fixed: [] };
+
       for (const element of [document.documentElement, document.body]) {
         if (!element) continue;
         this.patch(element, "scroll-behavior", "auto");
         this.patch(element, "scroll-snap-type", "none");
       }
-      if (options.hideFixed) {
-        for (const element of document.querySelectorAll<HTMLElement>("body *")) {
-          if (
-            !(element instanceof HTMLElement) ||
-            element.closest("[data-pixelparity-overlay],[data-pixelparity-capture]")
-          )
-            continue;
-          const position = getComputedStyle(element).position;
-          if (position === "sticky") {
-            this.patch(element, "position", "relative");
-            this.neutralizeInsets(element);
-          }
-          if (position === "fixed") {
-            const rect = element.getBoundingClientRect();
-            if (rect.width > innerWidth * 0.8 && rect.height > innerHeight * 0.8) continue;
-            this.patch(element, "visibility", "hidden");
-          }
-        }
+      for (const element of positioned.sticky) {
+        this.patch(element, "position", "relative");
+        this.neutralizeInsets(element);
+      }
+      for (const element of positioned.fixed) {
+        this.patch(element, "visibility", "hidden");
       }
     }
     await settledFrames();

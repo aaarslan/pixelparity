@@ -12,6 +12,7 @@ import type {
   ExportFormat,
   PreferencesV2,
   ThemePreference,
+  ToolbarActionPreference,
 } from "./types";
 
 type StorageRecord = Record<string, unknown>;
@@ -24,6 +25,7 @@ interface StoredPreferencesIndexV2 {
   activeProfileId: string;
   customProfileCount: number;
   defaultExportFormat: ExportFormat;
+  toolbarAction?: ToolbarActionPreference;
 }
 
 export interface StorageAreaAdapter {
@@ -43,6 +45,10 @@ function isDensity(value: unknown): value is DensityPreference {
 
 function isExportFormat(value: unknown): value is ExportFormat {
   return value === "json" || value === "css" || value === "markdown" || value === "tsv";
+}
+
+function isToolbarAction(value: unknown): value is ToolbarActionPreference {
+  return value === "popup" || value === "sidepanel";
 }
 
 function asProfile(value: unknown): BreakpointProfile | null {
@@ -88,7 +94,8 @@ function asPreferences(value: unknown): PreferencesV2 | null {
     !isDensity(candidate.density) ||
     typeof candidate.activeProfileId !== "string" ||
     !Array.isArray(candidate.customProfiles) ||
-    !isExportFormat(candidate.defaultExportFormat)
+    !isExportFormat(candidate.defaultExportFormat) ||
+    (candidate.toolbarAction !== undefined && !isToolbarAction(candidate.toolbarAction))
   ) {
     return null;
   }
@@ -97,7 +104,15 @@ function asPreferences(value: unknown): PreferencesV2 | null {
   const customProfiles = profiles as BreakpointProfile[];
   const validation = validateCustomProfiles(customProfiles);
   if (!validation.valid) return null;
-  return { ...candidate, customProfiles } as PreferencesV2;
+  return {
+    schemaVersion: 2,
+    theme: candidate.theme,
+    density: candidate.density,
+    activeProfileId: candidate.activeProfileId,
+    customProfiles,
+    defaultExportFormat: candidate.defaultExportFormat,
+    toolbarAction: candidate.toolbarAction ?? DEFAULT_PREFERENCES.toolbarAction,
+  };
 }
 
 function asPreferencesIndex(value: unknown): StoredPreferencesIndexV2 | null {
@@ -112,7 +127,8 @@ function asPreferencesIndex(value: unknown): StoredPreferencesIndexV2 | null {
     !Number.isInteger(candidate.customProfileCount) ||
     (candidate.customProfileCount ?? -1) < 0 ||
     (candidate.customProfileCount ?? MAX_CUSTOM_PROFILES + 1) > MAX_CUSTOM_PROFILES ||
-    !isExportFormat(candidate.defaultExportFormat)
+    !isExportFormat(candidate.defaultExportFormat) ||
+    (candidate.toolbarAction !== undefined && !isToolbarAction(candidate.toolbarAction))
   ) {
     return null;
   }
@@ -136,6 +152,7 @@ function readStoredPreferences(stored: StorageRecord): PreferencesV2 | null {
     activeProfileId: index.activeProfileId,
     customProfiles,
     defaultExportFormat: index.defaultExportFormat,
+    toolbarAction: index.toolbarAction ?? DEFAULT_PREFERENCES.toolbarAction,
   });
 }
 
@@ -183,6 +200,7 @@ async function persistPreferences(
     activeProfileId: normalized.activeProfileId,
     customProfileCount: normalized.customProfiles.length,
     defaultExportFormat: normalized.defaultExportFormat,
+    toolbarAction: normalized.toolbarAction,
   };
   const items: StorageRecord = { [STORAGE_KEYS.preferences]: index };
   normalized.customProfiles.forEach((profile, profileIndex) => {
@@ -245,8 +263,37 @@ export async function initializeStorage(): Promise<PreferencesV2> {
   return migratePreferences(sync, local);
 }
 
+export async function readPreferences(): Promise<PreferencesV2> {
+  const sync = chromeStorageAdapter(chrome.storage.sync);
+  const stored = await sync.get([STORAGE_KEYS.preferences, ...PROFILE_STORAGE_KEYS]);
+  return readStoredPreferences(stored) ?? structuredClone(DEFAULT_PREFERENCES);
+}
+
 export async function savePreferences(preferences: PreferencesV2): Promise<PreferencesV2> {
   return persistPreferences(chromeStorageAdapter(chrome.storage.sync), preferences);
+}
+
+export function subscribePreferences(
+  onChange: (preferences: PreferencesV2) => void,
+): () => void {
+  if (!chrome.storage?.onChanged) return () => {};
+  const watchedKeys = new Set<string>([STORAGE_KEYS.preferences, ...PROFILE_STORAGE_KEYS]);
+  const listener = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    areaName: string,
+  ) => {
+    if (areaName !== "sync") return;
+    if (!Object.keys(changes).some((key) => watchedKeys.has(key))) return;
+    void (async () => {
+      try {
+        onChange(await readPreferences());
+      } catch {
+        // Ignore transient sync read failures; next save/open reconciles.
+      }
+    })();
+  };
+  chrome.storage.onChanged.addListener(listener);
+  return () => chrome.storage.onChanged.removeListener(listener);
 }
 
 export function isBuiltInProfile(profileId: string): boolean {

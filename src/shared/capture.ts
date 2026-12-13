@@ -5,7 +5,7 @@ export const MAX_CAPTURE_DIMENSION = 32_760;
 export const MAX_CAPTURE_TILES = 40;
 export const CAPTURE_SCROLL_EPSILON = 1e-7;
 
-export type CaptureMode = "viewport" | "region" | "full";
+export type CaptureMode = "viewport" | "region" | "full" | "element";
 
 export interface CaptureRect {
   x: number;
@@ -53,6 +53,7 @@ export interface CaptureResult {
   height: number;
   mode: CaptureMode;
   tiles: number;
+  devicePixelRatio?: number;
   notice?: string;
 }
 
@@ -85,7 +86,7 @@ export function isCaptureRequest(value: unknown): value is CaptureRequest {
   if (value.action === "scroll") return finite(value.x) && finite(value.y);
   if (value.action !== "prepare" || !record(value.options)) return false;
   return (
-    ["viewport", "region", "full"].includes(String(value.options.mode)) &&
+    ["viewport", "region", "full", "element"].includes(String(value.options.mode)) &&
     typeof value.options.includeOverlays === "boolean" &&
     typeof value.options.hideFixed === "boolean"
   );

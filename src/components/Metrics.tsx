@@ -15,6 +15,7 @@ interface PrimaryMetricProps {
   hint: string;
   delta?: string | undefined;
   accent?: boolean | undefined;
+  hero?: boolean | undefined;
 }
 
 export function PrimaryMetric({
@@ -25,10 +26,11 @@ export function PrimaryMetric({
   hint,
   delta,
   accent,
+  hero,
 }: PrimaryMetricProps) {
   return (
     <article
-      class={`primary-metric${accent ? " primary-metric--accent" : ""}`}
+      class={`primary-metric${accent ? " primary-metric--accent" : ""}${hero ? " primary-metric--hero" : ""}`}
       data-metric={metricId}
     >
       <span class="metric-label">{label}</span>
@@ -56,7 +58,7 @@ export function PrimaryMetrics({
         label="Layout viewport"
         value={`${formatNumber(snapshot.viewport.layout.width)} × ${formatNumber(snapshot.viewport.layout.height)}`}
         unit="CSS px"
-        hint="Responsive layout area"
+        hint={`Ratio ${formatNumber(snapshot.viewport.layout.aspectRatio, 2)}`}
         delta={
           baseline
             ? formatDelta(
@@ -65,13 +67,14 @@ export function PrimaryMetrics({
               )
             : undefined
         }
+        hero
       />
       <PrimaryMetric
         metricId="browser-zoom"
-        label="Browser zoom"
+        label="Zoom"
         value={formatNumber(snapshot.display.tabZoomPercent)}
         unit="%"
-        hint="Chrome tab zoom"
+        hint="Tab zoom"
         delta={
           baseline
             ? formatDelta(
@@ -83,10 +86,10 @@ export function PrimaryMetrics({
       />
       <PrimaryMetric
         metricId="device-pixel-ratio"
-        label="Device pixel ratio"
+        label="DPR"
         value={formatNumber(snapshot.display.devicePixelRatio)}
         unit="×"
-        hint="CSS-to-device scale"
+        hint="Pixel scale"
         delta={
           baseline
             ? formatDelta(
@@ -98,9 +101,13 @@ export function PrimaryMetrics({
       />
       <PrimaryMetric
         metricId="active-breakpoint"
-        label="Active breakpoint"
+        label="Range"
         value={snapshot.breakpoint.label}
-        hint={snapshot.breakpoint.profileName}
+        hint={
+          snapshot.breakpoint.nextMinWidth === null
+            ? `≥${snapshot.breakpoint.minWidth} px`
+            : `${snapshot.breakpoint.minWidth}–${snapshot.breakpoint.nextMinWidth - 1} px`
+        }
         accent
       />
     </section>
@@ -266,18 +273,20 @@ export function BreakpointRail({
     <ol class="breakpoint-rail" aria-label={`${profile.name} breakpoints`}>
       {profile.points.map((point, index) => {
         const next = profile.points[index + 1];
-        const range = next
-          ? `${point.minWidth}–${next.minWidth - 1}`
-          : `≥${point.minWidth}`;
+        const fullRange = next
+          ? `${point.minWidth}–${next.minWidth - 1} px`
+          : `≥${point.minWidth} px`;
+        const compactLabel = index === 0 ? `${point.minWidth}+` : `${point.minWidth}`;
         const active = point.id === activePointId;
         return (
           <li
             class={active ? "is-active" : undefined}
             aria-current={active ? "true" : undefined}
+            title={`${point.label}: ${fullRange}`}
             key={point.id}
           >
             <strong>{point.label}</strong>
-            <span>{range}</span>
+            <span>{compactLabel}</span>
           </li>
         );
       })}
