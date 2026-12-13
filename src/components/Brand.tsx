@@ -1,21 +1,84 @@
 import type { ComponentChildren } from "preact";
+import { useId } from "preact/hooks";
 
 export function PixelMark({ size = 28 }: { size?: number }) {
+  const uid = useId();
+  const bezelId = `pp-bezel-${uid}`;
+  const faceId = `pp-face-${uid}`;
+  const coreId = `pp-core-${uid}`;
   return (
     <svg
       class="brand-mark"
       width={size}
       height={size}
-      viewBox="0 0 128 128"
+      viewBox="13 13 102 102"
       aria-hidden="true"
     >
-      <rect x="16" y="16" width="96" height="96" rx="22" fill="#2563eb" />
-      <path fill="#dbeafe" d="M38 36h36v14H52v14h22v14H52v24H38z" />
-      <path
-        fill="#fff"
-        d="M52 36h24c12 0 22 9 22 21s-10 21-22 21h-2V64h2c4 0 8-3 8-7s-4-7-8-7H52z"
+      <defs>
+        <linearGradient
+          id={bezelId}
+          x1="16"
+          y1="16"
+          x2="112"
+          y2="112"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stop-color="#304c7e" />
+          <stop offset="0.48" stop-color="#132242" />
+          <stop offset="1" stop-color="#1d3b75" />
+        </linearGradient>
+        <linearGradient
+          id={faceId}
+          x1="21"
+          y1="21"
+          x2="107"
+          y2="107"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stop-color="#070d1c" />
+          <stop offset="0.52" stop-color="#0c1b3b" />
+          <stop offset="1" stop-color="#183d82" />
+        </linearGradient>
+        <linearGradient
+          id={coreId}
+          x1="59"
+          y1="52"
+          x2="72"
+          y2="65"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0" stop-color="#67e8f9" />
+          <stop offset="1" stop-color="#06b6d4" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="15.5"
+        y="15.5"
+        width="97"
+        height="97"
+        rx="24"
+        fill={`url(#${bezelId})`}
+        stroke="#7dd3fc"
+        stroke-opacity="0.5"
+        stroke-width="2"
       />
-      <rect x="84" y="36" width="14" height="14" fill="#67e8f9" />
+      <rect x="21.5" y="21.5" width="85" height="85" rx="18.5" fill={`url(#${faceId})`} />
+      <rect
+        x="56.5"
+        y="49.5"
+        width="18"
+        height="18"
+        rx="2.5"
+        fill="none"
+        stroke="#38bdf8"
+        stroke-opacity="0.48"
+        stroke-width="1.2"
+      />
+      <rect x="60" y="53" width="11" height="11" rx="1.8" fill={`url(#${coreId})`} />
+      <path
+        fill="#ffffff"
+        d="M42 34h29c11.6 0 19 7.4 19 18.5v12C90 75.6 82.6 83 71 83H57.5V71.5h13c4.9 0 8-3.1 8-8v-10c0-4.9-3.1-8-8-8h-17V94H42Z"
+      />
     </svg>
   );
 }

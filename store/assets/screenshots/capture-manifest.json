@@ -1,27 +1,27 @@
 {
-  "generatedAt": "2026-12-13T22:57:27.157Z",
+  "generatedAt": "2026-12-13T23:10:30.129Z",
   "extensionVersion": "3.1.0",
   "browser": "Chrome/157.0.8103.50",
-  "source": "Installed unpacked extension; real popup, side panel, content overlay, and captureVisibleTab result",
+  "source": "Installed unpacked extension; real popup, side panel, content overlay, and captureVisibleTab result framed in 1280×800 studio chrome",
   "fixture": "store/source/fixture.html",
   "fixtureSha256": "053346a225d3726b8a14a984384f7253831017992c57ce8ff81065251faed8e5",
-  "inspectedTabId": 1743671766,
+  "inspectedTabId": 1411722069,
   "fixtureViewport": {
-    "width": 900,
-    "height": 800,
+    "width": 820,
+    "height": 672,
     "deviceScaleFactor": 1
   },
   "fixtureSizing": "Native Chrome window bounds; device-metrics emulation disabled; device scale 1",
   "panelViewport": {
     "width": 380,
-    "height": 800,
+    "height": 672,
     "deviceScaleFactor": 1
   },
-  "panelSizing": "Real side-panel target rendered at 380×800 via Puppeteer; no synthetic state",
+  "panelSizing": "Real side-panel target rendered at 380×672 via Puppeteer; no synthetic state",
   "output": {
     "width": 1280,
     "height": 800,
-    "composition": "Unscaled fixture at x=0 and real side panel at x=900"
+    "composition": "1:1 unscaled fixture (820×672) + live side panel (380×672) inside elevated 1200×700 browser frame on studio backdrop"
   },
   "screenshots": [
     {
@@ -29,12 +29,12 @@
       "section": "inspect",
       "verified": {
         "viewport": [
-          900,
-          800
+          820,
+          672
         ],
         "live": true
       },
-      "sha256": "709d157a240b8e230cb8bd9aa00ea517134e3a6a8ab1dcbe7f14b6730e1ea070"
+      "sha256": "52e549b746fb4735e9bfe775e8f36b238b413be9315bcad8aa01756c8c84b10a"
     },
     {
       "filename": "02-layout-grid.png",
@@ -43,18 +43,18 @@
         "grid": "12 columns",
         "rulers": true
       },
-      "sha256": "01d784e2cd1a0aff94a8300f7a0e3f40b2c74768c25b92f24c8a0161ddfab419"
+      "sha256": "0e9d20dc926532a1d82235089701ae3e9fab83421564fd7d7647031162cd04bd"
     },
     {
       "filename": "03-element-inspection.png",
       "section": "layout",
       "verified": {
         "lockedElement": "article",
-        "width": 252,
+        "width": 225.328125,
         "height": 62.59375,
         "distanceGuides": true
       },
-      "sha256": "07c9beddbfc735ada958ab298f7dd42fce732999ecfaa7fec0224f203a981dc8"
+      "sha256": "a8c594ea2fb2e6eeba1faf31e903b1e3b5e3d3819749b14e152eac0836a78f7e"
     },
     {
       "filename": "04-capture.png",
@@ -62,17 +62,17 @@
       "verified": {
         "screenshot": "chrome.tabs.captureVisibleTab via Viewport button",
         "nativeCaptureGeometry": {
-          "width": 900,
-          "height": 800,
+          "width": 820,
+          "height": 672,
           "dpr": 1
         },
         "image": [
-          900,
-          800
+          820,
+          672
         ],
         "temporaryPreview": true
       },
-      "sha256": "0184ecd5b4098560bd811033c6f141d0f704a891eb0bdc3f4bc17596b5a7ad12"
+      "sha256": "7ddb2f2a4f0bcd1f56eb493455f9395f5dcd580ddeddd14f33d41c7d82f30e51"
     },
     {
       "filename": "05-compare-export.png",
@@ -81,16 +81,16 @@
         "exportFormat": "Markdown",
         "baselineViewport": [
           1024,
-          800
+          672
         ],
         "currentViewport": [
-          900,
-          800
+          820,
+          672
         ],
-        "verifiedWidthDelta": -124,
+        "verifiedWidthDelta": -204,
         "issueReportEnabled": true
       },
-      "sha256": "46542ff3d13070d77beb33b5ae9a2254cbc12efae542d5b5d0369bef316403eb"
+      "sha256": "a52af5691df43e41281479d871311a4151735839971f76a51fbafb7415399a2c"
     }
   ]
 }
