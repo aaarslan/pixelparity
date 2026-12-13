@@ -155,7 +155,7 @@ https://github.com/aaarslan/pixelparity/blob/main/PRIVACY.md
 
 | Version | Date | Changes | Status |
 | --- | --- | --- | --- |
-| 3.1.0 | 2026-12-13 | Box-model page & panel overlays, lock-and-measure element distances, typography & WCAG contrast inspection, 1-click overflow highlighter, locked-element PNG capture, 1:1 preview zoom, direct side-panel shortcut (`Alt+Shift+I`) & 1-click toolbar mode, in-panel settings, visible feedback toasts, stateless MV3 service worker, faster captures, and modern light/dark UI redesign. | Ready to submit |
+| 3.1.0 | 2026-12-13 | Box-model page & panel overlays, lock-and-measure element distances, typography & WCAG contrast inspection, 1-click overflow highlighter, locked-element PNG capture, 1:1 preview zoom, direct side-panel shortcut (`Alt+Shift+I`) & 1-click toolbar mode, in-panel settings, visible feedback toasts, stateless MV3 service worker, faster captures, refreshed machined-sapphire logo & studio visuals, and modern light/dark UI redesign. | Submitted (Pending review) |
 | 3.0.0 | 2026-11-11 | Layout grids, rulers, element inspection, and local PNG screenshots in the tab-scoped side panel. | Published |
 
 ## Review Notes
