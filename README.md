@@ -69,6 +69,7 @@ Load `dist/` via `chrome://extensions` → **Developer mode** → **Load unpacke
 ```bash
 npm run check           # format, lint, typecheck, unit/component/axe tests, deterministic ZIP, audit
 npm run test:e2e        # packaged extension E2E in real Chrome (set PIXELPARITY_HEADLESS=1 for headless)
+npm run assets:brand    # generate 16, 32, 48, and 128 px icons from assets/brand/pixelparity-mark.svg
 npm run assets:promos   # generate 440×280 and 1400×560 promotional tiles
 npm run assets:store    # generate all 5 real-extension 1280×800 store screenshots
 ```
